@@ -1,6 +1,6 @@
 {
-  "name": "gta-iv-liberty-rp",
-  "version": "0.1.1",
+  "name": "decky-mod-manager",
+  "version": "0.2.0",
   "description": "GTA IV mod manager for Steam Deck",
   "type": "module",
   "license": "MIT",

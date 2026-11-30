@@ -1,52 +1,58 @@
-# GTA IV – Liberty City RP · Decky 0.1.1 beta
+# Decky Mod Manager · v0.2.0 bêta
 
-Plugin privé, en français, destiné au Steam Deck LCD et à GTA IV Complete Edition Steam (appid 12210, version ciblée 1.2.0.59), uniquement en solo. Aucun compte Nexus, aucun abonnement, aucune distribution d'archives de mods ou de jeu.
+Gestionnaire de mods multi-jeux pour SteamOS / Decky Loader, en français, avec GTA IV Complete Edition Steam (12210, 1.2.0.59) comme premier adaptateur. Aucun Nexus, aucun abonnement, aucune distribution de jeu ni de mods tiers.
 
-## Installation
+## Installer sur le Steam Deck
 
-1. Télécharge le ZIP **sans le décompresser** dans Téléchargements sur le Deck.
-2. Dans Gaming Mode : bouton … > Decky > roue dentée > Général > Mode développeur.
-3. Développeur > Install Plugin from ZIP File : sélectionne le ZIP.
-4. Ouvre GTA IV - Liberty City RP depuis Decky. Si absent, redémarre Steam ou le Deck.
-5. Installe GTA IV sur Steam, lance-le une fois, connecte Rockstar et quitte le jeu et son launcher. Si aucun profil de sauvegarde n'est détecté, démarre jusqu'au premier moment jouable, puis quitte.
-6. Dans le plugin, installe Protontricks si nécessaire. Puis "Installer / reprendre le pack".
-7. FusionFix nécessite le chargement de dinput8.dll. Dans Steam > GTA IV > Propriétés > Compatibilité, Proton Experimental peut déjà le charger. Sinon, ajoute dans Général > Options de lancement :
-   ```
-   WINEDLLOVERRIDES="dinput8=n,b" %command%
-   ```
-   Ne remplace pas d'autres options utiles ; adapte-les si présentes. Le plugin ne ferme pas Steam et n'écrase pas localconfig.vdf.
-8. Ne lance pas GTA IV tant que le panneau affiche une opération en cours. Après installation, Pause > Jeu > Charger une partie : sélectionne l'histoire terminée à 100 %. Si plusieurs profils Rockstar sont détectés, utilise le bouton d'import dans le profil désiré. Aucun slot existant n'est écrasé. La sauvegarde n'est pas une nouvelle histoire ou un mode multijoueur ; c'est une partie terminée pour explorer librement.
+1. Attendre la fin de toute opération de l'ancien plugin; fermer GTA IV et Rockstar.
+2. Dans Decky > Paramètres > Plugins, désinstaller **uniquement** l'ancien plugin GTA IV – Liberty City RP (pas son bouton Nettoyage). Le journal et les fichiers installés restent en place. Ne pas utiliser l'ancien installateur bureau en parallèle.
+3. Télécharger le ZIP de Decky Mod Manager, sans le décompresser, dans Téléchargements.
+4. Mode Gaming > bouton … > Decky > roue dentée > Général > Mode développeur. Dans Développeur > Install Plugin from ZIP File, sélectionner le ZIP. Redémarrer Steam/Deck si le plugin n'apparaît pas.
+5. Ouvrir Decky Mod Manager > Grand Theft Auto IV. Le plugin relit ~/.local/share/gtaiv-deck-rp/etat.json et la bibliothèque Steam, y compris sur carte SD. Si aucun préfixe, installer et lancer GTA IV une fois, connecter Rockstar, puis quitter.
+6. Installer Protontricks si nécessaire. Si erreur XP/Vista, **Réparer Windows / Proton**. Le pack principal prépare d3dx9_43 et Windows 10, puis les modules. Ne pas relancer le jeu pendant une installation.
+7. Si nécessaire, ajouter une seule fois dans Steam > Propriétés du jeu > Général > Options de lancement :
+   `WINEDLLOVERRIDES="dinput8=n,b" %command%`
+8. Après installation, relancer le jeu; les mods ne sont pas injectés à chaud. Vérifier visuellement chaque mod, quitter, et utiliser Détails / confirmer les tests en jeu.
 
-## Modules
+## Catalogue GTA IV
 
-- Pack principal : FusionFix, Liberty Unlocked, Higher Resolution Misc Pack 3.1, GCU Car Pack 1.3, population +25 % (réglable +15/+25/+40 %). Les archives sont téléchargées depuis GitHub et GTAinside (sources fixées dans engine.py). Les liens d'auteurs peuvent devenir indisponibles. Un échec ou un conflit est affiché ; relance ou installe individuellement.
-- Overhaul + ScriptHookDotNet : expérimental et facultatif, .NET 4.7.2 + Visual C++ x86. Tester séparément après validation du pack de base. Pas de promesse de compatibilité ni de FPS. GTA IV ne propose pas la création de personnage complète de GTA Online ; le mode libre utilise Niko.
-- Liberty's Legacy : facultatif, nécessite une archive 2.4.1 de l'auteur sur GTAForums dans Téléchargements ; pas d'automatisation d'une source publique directe non vérifiée.
-- Désactivation : retire les fichiers gérés vers une archive récupérable .deck-rp-recovery. Réactivation depuis les archives publiques mises en cache, ou nouveau téléchargement. Les réglages personnalisés sont conservés dans les archives de récupération jusqu'au nettoyage complet.
-- Si les fichiers existants ne correspondent pas, le module refuse de les écraser. Ne mélange pas d'autres installateurs.
-- Ce plugin partage le journal de notre installateur bureau V4. Ne lance pas les deux en même temps.
+| Module | Fonction | État de validation |
+|---|---|---|
+| FusionFix 5.1.2 | Correctifs graphiques, options, ASI loader | Cible 1.2.0.59 |
+| Liberty Unlocked | Intérieurs supplémentaires | À tester sur Deck |
+| Higher Resolution Miscellaneous 3.1 | Textures diverses | À tester sur Deck |
+| GCU Car Pack 1.3 | Voitures de marques réelles | À tester sur Deck; budget véhicules ajusté |
+| Population | +15 / +25 / +40 % plafonds piétons; 0 rétablit l'origine | Patch de données réversible; pas un gain garanti |
+| Mode libre | Import de sauvegarde 100 % dans un emplacement libre, profil sélectionnable | Test synthétique d'import et préservation |
+| Liberty's Legacy 2.4.1 | Trainer natif (personnages, véhicules et options libres) | Archive auteur à déposer dans Téléchargements, aucune dépendance .NET ajoutée |
+| DayL Natural Timecycle | Éclairage naturel, option de données sans ENB | Expérimental, analyse de l'archive et conflits bloquants |
+| Various Pedestrian Actions | Animations de PNJ, variante standard | Expérimental, analyse de l'archive et conflits bloquants |
 
-## Erreur Windows XP / Vista après Overhaul
+Liens directs publics dans games/gtaiv/engine.py. Trainer : https://gtaforums.com/topic/973091-gta-iv-12043-libertys-legacy-trainer/ . Les deux nouveaux modules de données sont facultatifs, exclus du pack principal tant que les archives réelles et la compatibilité combinée n'ont pas été validées; l'importeur refuse toute variante ambiguë ou conflit. Le trainer n'est pas un vrai simulateur RP ni une création de personnage équivalente à GTA Online, et aucun mod de gameplay nouveau n'est développé ici. Les anciens Overhaul / ScriptHookDotNet / Activities / Survival sont uniquement détectés et retirable(s); aucune nouvelle installation .NET n'est proposée.
 
-La version 0.1.1 remet Windows 10 après les installations de dépendances, y compris lorsque .NET échoue. Un échec de .NET reste un échec : inutile de réinstaller à répétition. Si le jeu refuse de démarrer, ferme GTA IV et Rockstar puis utilise **Réparer Windows / Proton**. Ce bouton ne réinitialise pas le préfixe et ne retire aucun mod ni sauvegarde. Alternative Konsole (Protontricks Flatpak) :
+## Vérification et statut
 
-```bash
-flatpak run com.github.Matoking.protontricks 12210 -q win10
-```
+- Chaque nouveau fichier (y compris partagé) est associé à son SHA-256 calculé depuis la source extraite, puis contrôlé après copie. La signature locale (taille, dates et inode) est comparée à chaque actualisation. Le bouton **Vérifier tous les mods** relit intégralement les fichiers; il peut être lent.
+- Vert : contenu conforme à sa source d'installation. Orange : empreinte manquante (journal historique), cache de vérification périmé ou configuration modifiée. Rouge : fichier absent, non conforme, installation interrompue. Un module absent du journal n'est pas déclaré actif. Les journaux plus anciens ne sont pas certifiés en prenant leurs fichiers actuels comme références; réinstaller individuellement pour obtenir des empreintes, si nécessaire.
+- Vérifié ne signifie pas que la DLL est chargée ni que le mod fonctionne réellement. Le test en jeu est une confirmation manuelle séparée; aucun FPS ou chargement n'est inventé. Steam peut nécessiter une configuration Proton/ASI.
+- SHA-256 protège contre les différences de fichiers par rapport à la source téléchargée, pas contre une source tierce elle-même malveillante. Aucun mod ou binaire n'est redistribué dans ce ZIP.
+- Les fichiers d'origine ou différents sont refusés. Un retrait enlève seulement les fichiers suivis (partagés conservés) et les archive sous .deck-rp-recovery. Le nettoyage complet efface les archives, caches du pack, shaders du seul GTA IV et dossiers de mods créés par le pack (y compris leurs résidus, voir confirmation). Les sauvegardes personnelles ne sont pas effacées. Les copies du préfixe sont retirées après sauvegarde des parties; sans snapshot valide, le préfixe actif est conservé. Le bouton Retirer la partie importée retire seulement une copie importée inchangée.
 
-Si le message persiste, vérifie la version dans Protontricks > GTA IV > Select the default wineprefix > Run winecfg > Applications. Sélectionne Windows 10 pour Default Settings et vérifie les éventuelles exceptions GTAIV.exe / Launcher.exe / PlayGTAIV.exe. Ne supprime pas le dossier compatdata.
+## Réglages LCD
 
-Mise à jour : installe le ZIP de cette version dans le menu développeur Decky, après la fin de toute opération du plugin. Le nom du plugin et son journal de données restent identiques ; inutile de désinstaller les mods.
+1280×800 si disponible, objectif 30 FPS, ombres moyennes/basses, textures élevées si stables, distance de vue 25, détails 30, circulation 30. 30 FPS à 60 Hz, un seul limiteur. Ni ENB ni ReShade par défaut. Test en conduite et dans les zones peuplées. Pas de garantie de performances ni de compatibilité complète.
 
-## Libérer l'espace
+## Structure
 
-* **Estimer l'espace récupérable** : taille approximative des mods suivis, téléchargements, archives et shaders de GTA IV.
-* **Vider le cache** : supprime les téléchargements du pack, ses extractions temporaires et les shaders de GTA IV exclusivement ; les shaders peuvent revenir automatiquement. Les mods restent actifs.
-* **Désinstaller + libérer l'espace** : retire les mods suivis, dossiers créés par le pack et leurs résidus (y compris ajouts ultérieurs dans ces dossiers lorsque la version du jeu est inchangée), archives de récupération, téléchargements, shaders et copies Proton du pack. Si un snapshot du préfixe d'origine existe, restaure celui-ci après sauvegarde vérifiée des parties puis réinjecte les fichiers SGTA4 récents dans les chemins internes sûrs. Les anciennes copies sont supprimées après vérification. Les sauvegardes externes ne sont pas effacées. Sans snapshot valide, le préfixe actif et ses dépendances restent en place. Les dossiers non suivis ne sont pas supprimés.
-* **Retirer la partie importée** : enlève uniquement le fichier SGTA4 importé par ce plugin si son SHA-256 est inchangé. Conserve une partie qui a été jouée ou n'est pas identifiée avec certitude.
-* Les copies de sécurité de sauvegardes (petits fichiers SGTA4), l'état et le journal sont conservés sous ~/.local/share/gtaiv-deck-rp/. N'efface pas ces copies sans les avoir vérifiées ! Le jeu Steam d'origine reste intact. Si tu veux aussi effacer le jeu, désinstalle-le via Steam APRÈS le nettoyage. Si tu avais ajouté WINEDLLOVERRIDES manuellement, retire cette option après désinstallation des mods. Si des mods externes ont été ajoutés, ils peuvent nécessiter une désinstallation manuelle.
-* Ne désinstalle pas le plugin Decky avant que le nettoyage du pack ne soit terminé.
+- `main.py` : interface Decky (RPC et lancement de workers non-root).
+- `games/registry.py` : catalogue statique avec identifiant, plateforme, chemin de données, adaptateur et actions autorisées.
+- `core/integrity.py` : contrôle commun d'intégrité.
+- `games/gtaiv/` : détection du jeu, Proton, catalogue, gestion réversible, sauvegardes, cache et tests.
+- `src/index.tsx` : accueil multi-jeux; `src/common.ts` : types/RPC; `src/games/gtaiv.tsx` : écran GTA IV.
+- Pour ajouter un autre jeu Steam ou non-Steam : enregistrer un identifiant fixe, écrire l'adaptateur de détection/version/installation/rollback et les tests, puis ajouter sa vue. Le catalogue n'autorise ni commandes arbitraires ni chemins fournis par le frontend. Aucun autre jeu n'est pris en charge pour l'instant.
 
-## Validation
+## Développement / historique
 
-Compilation Rollup avec le preset officiel Decky, vérification syntaxique Python/JS, tests synthétiques de détection Steam, import en emplacement libre sans écrasement, retrait d'une sauvegarde importée intacte uniquement, désactivation et réactivation, blocage dépendants, suppression des caches ciblés, restauration de préfixe, conservation des sauvegardes plus récentes, refus de liens symboliques, rétablissement Windows 10 après succès/échec simulé de .NET et commande de réparation indépendante. Aucun Steam Deck physique ni session GTA IV réelle n'a été testé ici ; la version est une bêta à tester sur ton matériel. Les téléchargements publics sont nécessaires au premier lancement de chaque module ; leur disponibilité et les performances réelles ne sont pas garanties. En cas d'échec, ouvre le journal dans le plugin.
+Node.js 22, Python 3.9+, npm. `npm ci && npm run build`; `npx tsc --noEmit`; `python3 games/gtaiv/test_worker.py`. Workflow GitHub Actions inclus. Le ZIP contient le frontend compilé et les sources. Si le dépôt n'est pas encore synchronisé, `source-history.bundle` contient l'historique Git local et le tag bêta; récupérer le dépôt avec `git clone source-history.bundle decky-mod-manager` après extraction.
+
+Validation : compilation et tests synthétiques réussis (détection Steam, chemins, import/retour de sauvegarde, rétablissement Windows 10, contrôle des fichiers, refus .NET et actions non reconnues, cache et restauration). Pas d'essai sur un Steam Deck physique, pas de validation des archives tierces réelles pour les deux options nouvelles. En cas de problème, ouvrir le journal du module.

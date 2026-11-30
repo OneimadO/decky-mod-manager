@@ -1,1 +1,14 @@
-{"name":"GTA IV - Liberty City RP","author":"Damien / Liberty City RP","flags":[],"api_version":1,"publish":{"tags":["gtaiv","mods","steam-deck"],"description":"Installation réversible de mods GTA IV Complete Edition, sans Nexus."}}
+{
+  "name": "Decky Mod Manager",
+  "author": "Damien",
+  "flags": [],
+  "api_version": 1,
+  "publish": {
+    "tags": [
+      "mods",
+      "steam-deck",
+      "gtaiv"
+    ],
+    "description": "Gestionnaire multi-jeux, premier module GTA IV. Installation réversible et vérifiée, sans Nexus ni .NET."
+  }
+}

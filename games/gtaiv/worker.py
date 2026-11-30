@@ -2,15 +2,18 @@
 import json, os, sys, re, shutil, fcntl, subprocess, tempfile, hashlib, time, stat
 from pathlib import Path
 import engine as e
+from core.integrity import assess, verify
+from games.registry import GAMES
+GAME=GAMES["gtaiv"]
 
 DATA=e.DATA
 JOB=DATA/"decky-job.json"
 LOG=DATA/"decky.log"
-MODS=("fusionfix","unlocked","textures","cars","population","native","hook","overhaul","trainer")
+MODS=GAME.mods+GAME.retired
 BASE=("fusionfix","unlocked","textures","cars","population")
 ARCH=re.compile(r"12210\.deckrp-(?:backup|after)-\d{8}-\d{6}-\d{1,6}")
 ROOTS={"plugins","update","scripts","liberty's legacy","gta4sounds"}
-ACTIONS={"base","prepare_proton","repair_windows","rp","measure","clean","cache","clean_proton","save_remove","trainer","install_protontricks"}
+ACTIONS=GAME.actions
 
 def write_json(path, obj):
     tmp=path.with_suffix(".tmp")
@@ -120,25 +123,84 @@ def save_remove(s):
 
 def module(s,key):
     e.guard()
-    if key in s["stages"]:print(key,"déjà actif.");return
+    e.require(key in GAME.mods,"Ce module .NET historique ne peut plus être installé.")
+    if key in s["stages"]:print(key,"déjà suivi ; ne pas réinstaller à l’aveugle.");return
     if key=="fusionfix":e.fusion(s)
     else:
         e.require("fusionfix" in s["stages"],"Installe FusionFix d'abord.")
         if key=="cars":e.install_cars(s)
         elif key=="population":e.population(s,25)
-        elif key in ("unlocked","textures","overhaul"):e.add_mod(s,key)
+        elif key in ("unlocked","textures"):e.add_mod(s,key)
         elif key=="native":
             e.require("hook" not in s["stages"],"Hook complet déjà actif.")
             e.hook(s,native_only=True)
-        elif key=="hook":
-            e.require("dotnet472" in s.get("dependencies",{}),".NET requis : utilise le bouton RP expérimental.")
-            e.hook(s)
+        elif key in ("dayl","pedactions"):
+            data_mod(s,key)
         elif key=="trainer":
+            e.require("hook" not in s["stages"],"Retire le hook .NET historique avant le trainer natif.")
             candidates=[p for p in e.download_dir().iterdir() if p.is_file() and "liberty" in p.name.casefold() and re.search(r"2[. _-]4[. _-]1",p.name) and e.archive_magic(p)] if e.download_dir().is_dir() else []
             e.require(len(candidates)==1,"Trainer optionnel : place l'archive 2.4.1 de GTAForums dans Téléchargements (pas de lien public direct validé).")
             e.trainer_archive=lambda:candidates[0]
             e.add_mod(s,key)
     print(key,": fichiers installés ; vérifier en jeu.")
+
+def data_mod(s,key):
+    # Only a single unambiguous author's standard data variant. No DLLs or original-file
+    # overwrites; archives that change layout or overlap another mod stop safely.
+    with tempfile.TemporaryDirectory(prefix="decky-data-") as td:
+        root=e.source_root(e.public_download(key),td)
+        fs=e.files_under(root)
+        sentinels={"timecyc.dat","timecycext.dat","timecyclemodifiers.dat","visualsettings.dat"} if key=="dayl" else {"ambient.dat"}
+        excluded=("optional","extended","alternative","backup","original","enb","reshade")
+        candidates=[]
+        for p in fs:
+            if p.name.lower() not in sentinels:continue
+            rel=p.relative_to(root)
+            if any(any(x in part.lower() for x in excluded) for part in rel.parts[:-1]):continue
+            parts=rel.parts
+            for i in range(len(parts)-2):
+                if parts[i].lower() in ("common","pc") and parts[i+1].lower()=="data":
+                    if key=="dayl" and not any("main files" in x.lower() or "fusionfix" in x.lower() for x in parts[:i]) and i>1:continue
+                    candidates.append(root.joinpath(*parts[:i]))
+                    break
+        roots=set(candidates)
+        # Normalize a wrapper "update" directory by choosing its contents.
+        e.require(len(roots)==1,"Structure / variantes du mod ambiguës : arrêt, aucune modification.")
+        chosen=next(iter(roots));payload={}
+        allowed=sentinels if key=="pedactions" else sentinels|{"timecyclemodifiers2.dat","timecyclemodifiers3.dat"}
+        for p in e.files_under(chosen):
+            rel=p.relative_to(chosen)
+            if p.name.lower() not in allowed:continue
+            if len(rel.parts)==3 and rel.parts[0].lower() in ("common","pc") and rel.parts[1].lower()=="data":
+                payload["update/"+"/".join(x.lower() for x in rel.parts)]=p
+        e.require(payload and any(Path(x).name in sentinels for x in payload),"Fichiers de données standard introuvables.")
+        e.install(s,key,payload)
+        s["stages"][key]["source"]="Archive publique GTAinside, variante standard (expérimentale)"
+        e.persist(s)
+
+def verify_stage(s,key=None,confirm=False):
+    if key:e.require(key in s["stages"],"Module non installé.")
+    for k,rec in s["stages"].items():
+        if key and key!=k:continue
+        # Older population module already recorded its source-derived fingerprint.
+        if k=="population" and rec.get("sha256") and len(rec.get("files",[]))==1:
+            rec.setdefault("hashes",{rec["files"][0]:rec["sha256"]})
+        result=verify(Path(s["game"]),rec,e.target)
+        print(k,result["integrity"],f"{result['verified']}/{result['files']} vérifiés")
+        for x in result["details"]:print(x)
+        if confirm:
+            e.require(result["integrity"]=="verified","Empreintes non conformes ou inconnues : confirmation refusée.")
+            rec["user_confirmed"]=int(time.time())
+        e.persist(s)
+    return None
+
+def status_stage(s,k,r):
+    if k=="population" and r.get("sha256") and len(r.get("files",[]))==1:
+        r.setdefault("hashes",{r["files"][0]:r["sha256"]})
+    result=assess(Path(s["game"]),r,e.target)
+    result.pop("observations",None)
+    return {**result,"status":r["status"],"percent":r.get("percent")}
+
 
 def disable(s,key):
     e.guard()
@@ -266,21 +328,17 @@ def repair_windows():
     subprocess.run(proton()+["-c","winecfg -v win10",e.APP],check=True,timeout=180)
     print("Commande terminée. Relance GTA IV pour vérifier Rockstar Launcher.",flush=True)
 
-def prepare_proton(s,experimental=False):
-    proton() # prerequisite, no surprise install from other sources
+def prepare_proton(s):
+    proton()
     try:
         if "d3dx9_43" not in s.get("dependencies",{}):e.dependencies(s,"d3dx9_43")
-        if experimental:
-            if "vcrun2022" not in s.get("dependencies",{}):e.dependencies(s,"vcrun2022")
-            if "dotnet472" not in s.get("dependencies",{}):e.dependencies(s,"dotnet472")
     except BaseException as original:
-        # Winetricks may leave XP/Win7 selected if .NET installation fails.
         try:repair_windows()
         except Exception as fix:
-            raise e.Stop(f"Installation interrompue : {original}. Réparation Windows 10 également en échec : {fix}. Ferme GTA IV puis utilise Réparer Windows / Proton.") from original
+            raise e.Stop(f"Installation interrompue : {original}. Réparation Windows 10 également en échec : {fix}.") from original
         raise
     else:repair_windows()
-    print("FusionFix : sélectionne Proton Experimental ou configure dans les options Steam : "+e.LAUNCH)
+    print("FusionFix : option Steam requise si nécessaire : "+e.LAUNCH)
 
 def measure(s):
     game=Path(s["game"]);prefix=Path(s["prefix"])
@@ -294,12 +352,14 @@ def measure(s):
     return sum(groups.values())
 
 def valid_action(a):
-    return a in ACTIONS or (a.startswith("on:") or a.startswith("off:")) and a.split(":",1)[1] in MODS or a in ("pop:0","pop:15","pop:25","pop:40") or a=="save" or re.fullmatch(r"save:[a-f0-9]{16}",a) is not None
+    return GAME.allows(a)
 
 def run_action(a,s):
     e.require(valid_action(a),"Action inconnue.")
     e.AUTO=True;e.yes=lambda _:True
+    if a=="verify" or a.startswith("verify:"):return verify_stage(s,a.partition(":")[2] or None)
     e.guard()
+    if a.startswith("confirm:"):return verify_stage(s,a.partition(":")[2],True)
     cleanup=a in ("measure","clean","cache","clean_proton","save_remove","repair_windows") or a.startswith("off:")
     if not cleanup and a!="install_protontricks":
         e.require(e.version(Path(s["game"])/"GTAIV.exe")== (1,2,0,59),"Version non validée pour ce pack (cible 1.2.0.59).")
@@ -318,10 +378,6 @@ def run_action(a,s):
         e.require(not errors,"Pack partiel. "+ "; ".join(errors))
     elif a=="prepare_proton":prepare_proton(s)
     elif a=="repair_windows":repair_windows()
-    elif a=="rp":
-        e.require("fusionfix" in s["stages"],"Installe FusionFix d'abord.")
-        e.require("native" not in s["stages"],"Retire le hook natif et trainer avant le hook complet.")
-        prepare_proton(s,True);module(s,"hook");module(s,"overhaul")
     elif a=="measure":return measure(s)
     elif a=="clean":clean(s)
     elif a=="cache":cache(s,True)
@@ -360,7 +416,7 @@ def status():
         s=state()
         v=e.version(Path(s["game"])/"GTAIV.exe")
         result.update(ready=True,game=s["game"],version=".".join(map(str,v)) if v else "inconnue",
-                      stages={k:{"status":r["status"],"percent":r.get("percent"),"missing":sum(not (Path(s["game"])/rel).is_file() for rel in r["files"])} for k,r in s["stages"].items()},
+                      stages={k:status_stage(s,k,r) for k,r in s["stages"].items()},
                       profiles=[{"id":profile_key(p),"label":p.name} for p in profiles(Path(s["prefix"]))],
                       save=any(Path(p).is_file() for p in s.get("saves",[])),
                       dependencies=s.get("dependencies",{}),

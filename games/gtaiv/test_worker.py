@@ -26,6 +26,25 @@ with tempfile.TemporaryDirectory(prefix="decky-rp-test-") as td:
     e.snapshot(s);snapshot=Path(s["snapshot"])
     assert snapshot.is_dir()
     (prefix/"extra-dotnet").mkdir();(prefix/"extra-dotnet"/"file").write_bytes(b"runtime")
+    # Audit install, modifications, missing files, shared and legacy states.
+    audit_src=home/"audit-source";audit_src.write_bytes(b"known bytes")
+    e.install(s,"audit",{"update/audit.dat":audit_src})
+    assert w.status_stage(s,"audit",s["stages"]["audit"])["integrity"]=="verified"
+    installed=game/"update/audit.dat";installed.write_bytes(b"altered bytes")
+    assert w.status_stage(s,"audit",s["stages"]["audit"])["integrity"]=="stale"
+    w.verify_stage(s,"audit")
+    assert w.status_stage(s,"audit",s["stages"]["audit"])["integrity"]=="anomaly"
+    installed.write_bytes(b"known bytes");w.verify_stage(s,"audit",True)
+    assert w.status_stage(s,"audit",s["stages"]["audit"])["tested"]
+    old=s["stages"]["audit"].pop("hashes")
+    assert w.status_stage(s,"audit",s["stages"]["audit"])["integrity"]=="legacy"
+    s["stages"]["audit"]["hashes"]=old
+    installed.unlink()
+    assert w.status_stage(s,"audit",s["stages"]["audit"])["missing"]==1
+    e.rollback(s,"audit")
+    assert not w.valid_action("rp") and not w.valid_action("on:hook") and not w.valid_action("on:overhaul")
+    assert w.valid_action("off:overhaul") and w.valid_action("verify") and w.valid_action("confirm:fusionfix")
+    assert not w.valid_action("verify:../../")
     # A mod legitimately creates a new root and leaves generated configuration behind.
     source=home/"plugin";source.write_bytes(b"mod")
     e.install(s,"fusionfix",{"plugins/FusionFix.asi":source})
@@ -36,6 +55,21 @@ with tempfile.TemporaryDirectory(prefix="decky-rp-test-") as td:
     e.install(s,"textures",{"update/test.wtd":source})
     try:w.disable(s,"fusionfix");raise AssertionError("Dependency guard failed")
     except e.Stop:pass
+    # Optional data-only adapters: synthetic recognized layout, conflict protection.
+    modzip=home/"dayl.zip"
+    with zipfile.ZipFile(modzip,"w") as z:
+        z.writestr("Main Files/update/common/data/timecyc.dat",b"time settings")
+    with mock.patch.object(e,"public_download",return_value=modzip):
+        w.data_mod(s,"dayl")
+    assert (game/"update/common/data/timecyc.dat").read_bytes()==b"time settings"
+    assert w.status_stage(s,"dayl",s["stages"]["dayl"])["integrity"]=="verified"
+    w.disable(s,"dayl")
+    conflict=game/"update/common/data/timecyc.dat";conflict.parent.mkdir(parents=True,exist_ok=True);conflict.write_bytes(b"user's mod")
+    with mock.patch.object(e,"public_download",return_value=modzip):
+        try:w.data_mod(s,"dayl");raise AssertionError("Collision allowed")
+        except e.Stop:pass
+    assert conflict.read_bytes()==b"user's mod"
+    conflict.unlink()
     # Save import does not touch occupied slot; supports AppData/Local.
     savezip=home/"save.zip"
     with zipfile.ZipFile(savezip,"w") as z:z.writestr("SGTA400",b"T"*4096)
@@ -85,18 +119,19 @@ with tempfile.TemporaryDirectory(prefix="decky-rp-test-") as td:
     with mock.patch.object(w,"proton",return_value=["protontricks"]), mock.patch.object(w.subprocess,"run") as cmd:
         w.repair_windows()
         cmd.assert_called_once_with(["protontricks","-c","winecfg -v win10","12210"],check=True,timeout=180)
-    # .NET failure must restore OS version without converting failure into success.
+    # Dependencies are limited to d3dx9_43, with Windows repair even on failure.
     for fail in (False,True):
-        error=RuntimeError(".NET failure")
+        error=RuntimeError("Native dependency failure")
         with mock.patch.object(w,"proton",return_value=["protontricks"]), mock.patch.object(w.e,"dependencies",side_effect=error if fail else None) as dep, mock.patch.object(w,"repair_windows") as fix:
-            try:w.prepare_proton({"dependencies":{"d3dx9_43":True,"vcrun2022":True}},True)
+            try:w.prepare_proton({"dependencies":{}})
             except RuntimeError as ex:assert fail and ex is error
             else:assert not fail
-            dep.assert_called_once()
+            dep.assert_called_once_with({"dependencies":{}},"d3dx9_43")
             fix.assert_called_once_with()
     # Independent repair still works when a stage was interrupted or version changed.
     with mock.patch.object(w,"repair_windows") as fix, mock.patch.object(w.e,"version",return_value=None):
         w.run_action("repair_windows",{**s,"stages":{"overhaul":{"status":"en cours"}}})
         fix.assert_called_once_with()
     print("PASS: Windows repair command, success and failure recovery, independent repair.")
-    print("PASS: 28 checks — detect, save import/retire, rollback, dependencies, cache, restore prefix, preserve personal data, symlink protections.")
+    print("PASS: integrity (changed, missing, legacy, confirmation), no .NET action, safe routes.")
+    print("PASS: scenarios — detect, save import/retire, rollback, dependencies, cache, restore prefix, preserve personal data, symlink protections.")

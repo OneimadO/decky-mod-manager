@@ -1,4 +1,4 @@
-const manifest = {"name":"GTA IV - Liberty City RP"};
+const manifest = {"name":"Decky Mod Manager"};
 const API_VERSION = 2;
 const internalAPIConnection = window.__DECKY_SECRET_INTERNALS_DO_NOT_USE_OR_YOU_WILL_BE_FIRED_deckyLoaderAPIInit;
 if (!internalAPIConnection) {
@@ -25,9 +25,10 @@ const definePlugin = (fn) => {
 
 const getStatus = callable("get_status");
 const startAction = callable("start_action");
-const title = "GTA IV – Liberty City RP";
+const title = "Decky Mod Manager";
 const colors = { green: "#88d4b2", yellow: "#edc777", red: "#f39492", muted: "#9da9b8", surface: "#1e2938" };
-function Content() {
+
+function GTAIV({ gameId, onBack }) {
     const [s, setS] = SP_REACT.useState(null);
     const [starting, setStarting] = SP_REACT.useState(false);
     const [error, setError] = SP_REACT.useState("");
@@ -40,7 +41,7 @@ function Content() {
             return;
         reading.current = true;
         try {
-            const next = await getStatus();
+            const next = await getStatus(gameId);
             if (alive.current) {
                 setS(next);
                 setError("");
@@ -67,7 +68,7 @@ function Content() {
     const run = async (a) => {
         setStarting(true);
         try {
-            const res = await startAction(a);
+            const res = await startAction(gameId, a);
             toaster.toast({ title, body: res.message });
             if (!res.ok)
                 setError(res.message);
@@ -88,19 +89,30 @@ function Content() {
     const note = (v, color = colors.muted) => SP_REACT.createElement("div", { style: { fontSize: 12, color, lineHeight: "1.45", padding: "4px 0", whiteSpace: "pre-wrap" } }, v);
     const button = (label, act, desc, disable = false, destructive = false, confirm) => SP_REACT.createElement(DFL.PanelSectionRow, null,
         SP_REACT.createElement(DFL.ButtonItem, { layout: "below", description: desc, disabled: busy || disable, onClick: () => ask(act, label, confirm || "GTA IV et Rockstar Launcher doivent être fermés. L'opération va modifier uniquement les fichiers suivis de ce jeu.", destructive) }, label));
-    const mod = (key, label, desc) => {
+    const labels = { verified: "✓ Fichiers vérifiés", anomaly: "⚠ Anomalie de fichiers", legacy: "? Ancien installateur · empreintes absentes", stale: "↻ Vérification requise", config: "⚠ Configuration modifiée" };
+    const mod = (key, label, desc, retired = false) => {
         const rec = stage(key);
-        return button((rec ? "Désactiver · " : "Activer · ") + label, (rec ? "off:" : "on:") + key, rec ? rec.missing ? rec.missing + " fichiers manquants · retirer puis réinstaller" : rec.status : desc, rec ? !ready : !permitted, !!rec, rec ? "Les fichiers du module seront désactivés et conservés dans une archive de récupération. Le nettoyage complet effacera ensuite ces archives." : "Installe depuis la source publique du mod. Les autres mods et les fichiers existants ne seront pas écrasés.");
+        if (retired && !rec)
+            return null;
+        const color = rec?.integrity === "verified" ? colors.green : rec?.integrity === "anomaly" ? colors.red : colors.yellow;
+        return SP_REACT.createElement(SP_REACT.Fragment, null,
+            rec && SP_REACT.createElement(DFL.PanelSectionRow, null, note(label + " · " + (labels[rec.integrity] || "À vérifier") + (rec.tested ? " · Test en jeu confirmé" : "") + "\n" + rec.verified + "/" + rec.files + " empreintes conformes" + (rec.missing ? " · " + rec.missing + " absents" : "") + (rec.changed ? " · " + rec.changed + " modifiés" : "") + (rec.config ? " · " + rec.config + " réglages modifiés" : "") + (rec.unknown ? " · " + rec.unknown + " sans empreinte" : ""), color)),
+            button((rec ? "Désactiver · " : "Activer · ") + label, (rec ? "off:" : "on:") + key, rec ? rec.status : desc, rec ? !ready : !permitted, !!rec, rec ? "Les fichiers suivis sont retirés et archivés. Relance le jeu après toute modification." : "Installe depuis la source publique, sans écraser d'autres mods. Ferme GTA IV."),
+            rec && advanced && button("Vérifier · " + label, "verify:" + key, "Empreintes SHA-256 de tous les fichiers, sans modifier le jeu.", !ready),
+            rec && advanced && rec.integrity === "verified" && !rec.tested && button("Confirmer test · " + label, "confirm:" + key, "Seulement après avoir constaté le fonctionnement réel dans le jeu.", !ready, false, "As-tu réellement relancé GTA IV et observé ce mod en fonctionnement ? Quitte le jeu avant de confirmer."),
+            rec && advanced && rec.details?.map((x, i) => SP_REACT.createElement(DFL.PanelSectionRow, { key: i }, note(x, colors.yellow))));
     };
     return SP_REACT.createElement("div", null,
         SP_REACT.createElement(DFL.PanelSection, null,
             SP_REACT.createElement(DFL.PanelSectionRow, null,
+                SP_REACT.createElement(DFL.ButtonItem, { onClick: onBack }, "\u2190 Tous les jeux")),
+            SP_REACT.createElement(DFL.PanelSectionRow, null,
                 SP_REACT.createElement("div", { style: { background: colors.surface, borderRadius: 8, padding: 12 } },
-                    SP_REACT.createElement("div", { style: { fontSize: 10, letterSpacing: 1.5, color: colors.green, fontWeight: 700 } }, "STEAM DECK LCD \u00B7 SOLO \u00B7 0.1.1"),
+                    SP_REACT.createElement("div", { style: { fontSize: 10, letterSpacing: 1.5, color: colors.green, fontWeight: 700 } }, "STEAM DECK LCD \u00B7 SOLO \u00B7 0.2.0 B\u00CATA"),
                     SP_REACT.createElement("div", { style: { fontSize: 19, fontWeight: 700, margin: "6px 0" } }, "Liberty City RP"),
                     note(ready ? ("GTA IV " + s?.version + " · " + Object.keys(s?.stages || {}).length + " modules suivis") : (s?.error || "Recherche de GTA IV…"), ready ? colors.green : colors.yellow),
                     s?.free !== undefined && note("Espace libre interne : " + (s.free / 1073741824).toFixed(1) + " Gio"),
-                    note("Sources publiques · aucun Nexus · aucun sudo"))),
+                    note("Sources publiques · aucun Nexus · aucune nouvelle installation .NET"))),
             busy && SP_REACT.createElement(DFL.PanelSectionRow, null, note(s?.job?.action ? "Opération : " + s.job.action + "… Ne lance pas le jeu." : "Vérification…", colors.yellow)),
             s?.job && !s.job.running && s.job.message && SP_REACT.createElement(DFL.PanelSectionRow, null, note(s.job.message, s.job.ok ? colors.green : colors.red)),
             error && SP_REACT.createElement(DFL.PanelSectionRow, null, note(error, colors.red)),
@@ -108,6 +120,11 @@ function Content() {
             ready && !permitted && SP_REACT.createElement(DFL.PanelSectionRow, null, note("Installation bloquée : version ciblée 1.2.0.59.", colors.red)),
             SP_REACT.createElement(DFL.PanelSectionRow, null,
                 SP_REACT.createElement(DFL.ButtonItem, { disabled: starting, onClick: () => void refresh() }, "Actualiser"))),
+        SP_REACT.createElement(DFL.PanelSection, { title: "CONTR\u00D4LE DES MODS" },
+            button("Vérifier tous les mods", "verify", "Relit tous les fichiers et contrôle SHA-256. Aucun changement dans le jeu.", !ready, false, "Lancer une vérification complète ? Elle peut prendre quelques minutes sur les packs volumineux."),
+            SP_REACT.createElement(DFL.PanelSectionRow, null, note("Vert = fichiers conformes, pas preuve de chargement en jeu. Les anciens modules sans empreinte restent non certifiés. Relance GTA IV pour appliquer les changements.")),
+            SP_REACT.createElement(DFL.PanelSectionRow, null,
+                SP_REACT.createElement(DFL.ButtonItem, { disabled: busy, onClick: () => setAdvanced(!advanced) }, advanced ? "Masquer les détails" : "Détails / confirmer les tests en jeu"))),
         SP_REACT.createElement(DFL.PanelSection, { title: "PACK PRINCIPAL" },
             !s?.protontricks && button("Installer Protontricks", "install_protontricks", "Flatpak officiel Flathub (sans sudo)", !ready),
             button("Installer / reprendre le pack", "base", "FusionFix, intérieurs, textures, voitures, PNJ +25 %, partie libre si profil unique.", !permitted, false, "Le pack installe les dépendances Proton nécessaires (une copie de sécurité peut prendre plusieurs Gio), puis les mods et une sauvegarde dans un nouvel emplacement. Ferme GTA IV et Rockstar."),
@@ -117,8 +134,11 @@ function Content() {
             mod("fusionfix", "FusionFix", "Base graphique et ASI loader"),
             mod("unlocked", "Liberty Unlocked", "Intérieurs accessibles"),
             mod("textures", "Textures HD légères", "Pack de textures divers"),
+            mod("dayl", "DayL Natural Timecycle", "Lumière naturelle · option expérimentale sans ENB. Arrêt si conflit."),
             mod("cars", "Voitures réelles", "GCU Car Pack")),
         SP_REACT.createElement(DFL.PanelSection, { title: "POPULATION" },
+            mod("population", "Densité de piétons", "+25 % conseillé"),
+            mod("pedactions", "Various Pedestrian Actions", "Animations PNJ · option expérimentale, variante standard seulement."),
             SP_REACT.createElement(DFL.PanelSectionRow, null, note(stage("population") ? "Plafonds piétons : +" + stage("population")?.percent + " %" : "Population d'origine")),
             [15, 25, 40, 0].map(p => SP_REACT.createElement(SP_REACT.Fragment, { key: p }, button(p === 0 ? "Population d'origine" : "+" + p + " %", "pop:" + p, p === 25 ? "Conseillé sur LCD" : p === 40 ? "Expérimental" : p === 0 ? "Retire le changement" : "Prudent", !permitted || !stage("fusionfix"), p === 0)))),
         SP_REACT.createElement(DFL.PanelSection, { title: "PARTIE LIBRE" },
@@ -130,15 +150,14 @@ function Content() {
         SP_REACT.createElement(DFL.PanelSection, { title: "MODE LIBRE SANS .NET" },
             SP_REACT.createElement(DFL.PanelSectionRow, null, note("Alternative conseillée si Overhaul échoue. Liberty's Legacy nécessite son archive 2.4.1 de l'auteur (GTAForums), dans Téléchargements. Le hook natif est installé automatiquement si nécessaire.")),
             mod("trainer", "Liberty's Legacy", "Personnages, véhicules et options libres ; sans .NET")),
-        SP_REACT.createElement(DFL.PanelSection, { title: "RP EXP\u00C9RIMENTAL" },
-            SP_REACT.createElement(DFL.PanelSectionRow, null, note("Si .NET échoue, ne réessaie pas en boucle : utilise Réparer Windows / Proton puis le mode libre sans .NET.", colors.yellow)),
-            button("Installer GTA IV Overhaul", "rp", "Carrière criminelle, économie ; ScriptHookDotNet, .NET 4.7.2 et C++.", !permitted || !stage("fusionfix"), false, "Option expérimentale non validée sur Steam Deck. Elle ajoute .NET et Visual C++ au préfixe, éventuellement plusieurs Gio. Ne l'installe qu'après avoir testé le pack de base."),
-            mod("overhaul", "Overhaul", "Nécessite le hook complet"),
-            SP_REACT.createElement(DFL.PanelSectionRow, null,
-                SP_REACT.createElement(DFL.ButtonItem, { disabled: busy, onClick: () => setAdvanced(!advanced) }, advanced ? "Masquer options avancées" : "Options avancées")),
-            advanced && SP_REACT.createElement(SP_REACT.Fragment, null,
-                mod("hook", "ScriptHookDotNet", "Dépend de .NET 4.7.2"),
-                mod("native", "Hook natif", "Pour trainer sans .NET"))),
+        SP_REACT.createElement(DFL.PanelSection, { title: "ANCIENS MODULES / AVANC\u00C9" },
+            SP_REACT.createElement(DFL.PanelSectionRow, null, note("Le RP .NET n’est plus proposé. Les anciens fichiers sont détectés et peuvent être retirés. Le trainer natif ne remplace pas un véritable système RP complet.", colors.yellow)),
+            mod("overhaul", "Overhaul historique", "", true),
+            mod("activities", "Activities historique", "", true),
+            mod("survival", "Survival historique", "", true),
+            mod("hook", "ScriptHookDotNet historique", "", true),
+            advanced && mod("native", "Hook natif", "Pour trainer sans .NET"),
+            advanced && SP_REACT.createElement(DFL.PanelSectionRow, null, note("Réglages LCD : résolution 1280×800, limite 30 FPS, textures élevées, ombres moyennes, distance de vue 25, détail 30, circulation 30. À ajuster après test."))),
         SP_REACT.createElement(DFL.PanelSection, { title: "STOCKAGE / RETOUR D'ORIGINE" },
             button("Estimer l'espace récupérable", "measure", "Mods, téléchargements, archives Proton et shaders GTA IV.", !ready),
             typeof s?.job?.estimate === "number" && SP_REACT.createElement(DFL.PanelSectionRow, null, note("Estimation : " + (s.job.estimate / 1073741824).toFixed(2) + " Gio", colors.green)),
@@ -151,7 +170,52 @@ function Content() {
             log && SP_REACT.createElement(DFL.PanelSectionRow, null,
                 SP_REACT.createElement("div", { style: { whiteSpace: "pre-wrap", overflowWrap: "anywhere", fontSize: 11, background: "#111820", padding: 8, color: "#d4dce8" } }, s?.log || "Journal vide."))));
 }
-var index = definePlugin(() => ({ name: "GTA IV - Liberty City RP", title: SP_REACT.createElement("div", { className: DFL.staticClasses.Title }, "GTA IV \u00B7 Liberty RP"), content: SP_REACT.createElement(Content, null), icon: SP_REACT.createElement("span", { style: { fontWeight: 900, fontSize: 14 } }, "IV"), onDismount() { } }));
+
+const getGames = callable("get_games");
+function Content() {
+    const [games, setGames] = SP_REACT.useState([]);
+    const [selected, setSelected] = SP_REACT.useState("");
+    const [err, setErr] = SP_REACT.useState("");
+    const [statuses, setStatuses] = SP_REACT.useState({});
+    SP_REACT.useEffect(() => {
+        let active = true;
+        const load = async () => {
+            try {
+                const list = await getGames();
+                if (!active)
+                    return;
+                setGames(list);
+                for (const g of list) {
+                    const st = await getStatus(g.id);
+                    if (active)
+                        setStatuses(prev => ({ ...prev, [g.id]: st }));
+                }
+            }
+            catch (e) {
+                if (active)
+                    setErr(String(e));
+            }
+        };
+        void load();
+        return () => { active = false; };
+    }, [selected]);
+    if (selected === "gtaiv")
+        return SP_REACT.createElement(GTAIV, { gameId: selected, onBack: () => setSelected("") });
+    return SP_REACT.createElement("div", null,
+        SP_REACT.createElement(DFL.PanelSection, { title: "MES JEUX" },
+            SP_REACT.createElement(DFL.PanelSectionRow, null,
+                SP_REACT.createElement("div", { style: { background: colors.surface, borderRadius: 8, padding: 12 } },
+                    SP_REACT.createElement("strong", null, "Decky Mod Manager"),
+                    SP_REACT.createElement("div", { style: { fontSize: 12, color: colors.muted, marginTop: 8 } }, "v0.2.0 b\u00EAta \u00B7 Un seul plugin, plusieurs jeux. S\u00E9lectionne un jeu pour g\u00E9rer ses mods."))),
+            err && SP_REACT.createElement(DFL.PanelSectionRow, null, err),
+            games.map(g => SP_REACT.createElement(DFL.PanelSectionRow, { key: g.id },
+                SP_REACT.createElement(DFL.ButtonItem, { layout: "below", description: g.provider + " · " + (statuses[g.id]?.ready ? Object.keys(statuses[g.id].stages).length + " modules suivis" : statuses[g.id] ? "Jeu ou préfixe à préparer" : "Détection…"), onClick: () => setSelected(g.id) },
+                    g.name,
+                    " \u2192"))),
+            SP_REACT.createElement(DFL.PanelSectionRow, null,
+                SP_REACT.createElement("div", { style: { fontSize: 12, color: colors.muted } }, "Autres jeux : futurs modules Steam / non-Steam. Aucun mod non pris en charge n'est modifi\u00E9."))));
+}
+var index = definePlugin(() => ({ name: title, title: SP_REACT.createElement("div", { className: DFL.staticClasses.Title }, "Decky Mod Manager"), content: SP_REACT.createElement(Content, null), icon: SP_REACT.createElement("span", { style: { fontWeight: 900, fontSize: 14 } }, "MOD"), onDismount() { } }));
 
 export { index as default };
 //# sourceMappingURL=index.js.map

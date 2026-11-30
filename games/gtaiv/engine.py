@@ -8,6 +8,8 @@ Utilisation personnelle : jamais de stockage de clé API, pas de redistribution 
 import os, re, sys, json, shutil, subprocess, tempfile, zipfile, stat, struct
 import hashlib, urllib.request, time, fcntl, shlex
 from pathlib import Path
+sys.path.insert(0,str(Path(__file__).resolve().parents[2]))
+from core.integrity import verify
 
 HOME = Path.home()
 DATA = HOME / ".local/share/gtaiv-deck-rp"
@@ -27,6 +29,8 @@ CACHE_LIMIT = 8*1024**3
 GCU_URL = "https://files.gtainside.com/202311/1726308535_GCU_Car_Pack_v1.3.zip"
 GCU_PAGE = "https://www.gtainside.com/gta4/mods/192707-gcu-car-pack-v1-3/download/"
 PUBLIC_DOWNLOADS = {
+    "dayl": ("DayL Natural Timecycle", "https://files.gtainside.com/202102/1783642034_Natural%20Timecycle%20by%20DayL.rar"),
+    "pedactions": ("Various Pedestrian Actions", "https://files.gtainside.com/202110/V60IBKvx_Various_Pedestrian_Actions.zip"),
     "save": ("Sauvegarde 100 %", "https://files.gtainside.com/202405/1716237360_1716200365_GTA%20IV%20Complete%20Edition%20100%20percent%20save.rar"),
     "unlocked": ("Liberty Unlocked", "https://files.gtainside.com/202608/Op3wWPVa_LibertyUnlocked.zip"),
     "textures": ("Higher Resolution Miscellaneous Pack 3.1", "https://files.gtainside.com/202310/4V6VI0GR_Ash_HiRes_Misc31.zip"),
@@ -204,6 +208,9 @@ def budget_patch(s):
     persist(s)
     tmp=p.with_name(p.name+".deckrp.tmp");require(not tmp.exists(),"Fichier temporaire existe déjà.")
     tmp.write_bytes((txt[:a]+val+txt[b:]).encode(encoding));tmp.replace(p)
+    ff=s["stages"].get("fusionfix",{});rel=str(p.relative_to(game))
+    if ff.get("hashes",{}).get(rel)==hashlib.sha256(raw).hexdigest():
+        ff["hashes"][rel]=sha(p);ff.pop("user_confirmed",None);verify(game,ff,target);persist(s)
     print("VehicleBudget :",old,"→",val)
 
 def restore_budget(s,key):
@@ -218,6 +225,9 @@ def restore_budget(s,key):
     a,b,_=span
     tmp=p.with_name(p.name+".deckrp.tmp");require(not tmp.exists(),"Fichier temporaire existe déjà.")
     tmp.write_bytes((txt[:a]+rec["old"]+txt[b:]).encode(encoding));tmp.replace(p)
+    ff=s["stages"].get("fusionfix",{});rel=str(p.relative_to(Path(s["game"])))
+    if ff.get("hashes",{}).get(rel)==hashlib.sha256(raw).hexdigest():
+        ff["hashes"][rel]=sha(p);ff.pop("user_confirmed",None);verify(Path(s["game"]),ff,target);persist(s)
 
 def install_cars(s):
     require("fusionfix" in s["stages"],"FusionFix requis.")
@@ -618,7 +628,7 @@ def rollback(s, key):
 
 def install(s,key, payload):
     require(key not in s["stages"],"Déjà installé. Retire d'abord cette étape si tu veux la réinstaller.")
-    game=Path(s["game"]);planned={};seen=set();shared=[]
+    game=Path(s["game"]);planned={};seen=set();shared=[];hashes={}
     require(payload,"Aucun fichier à installer.")
     for rel,src in payload.items():
         require(permitted(rel),"Fichier non autorisé : "+rel)
@@ -626,8 +636,9 @@ def install(s,key, payload):
         dst=target(game,rel);actual=str(dst.relative_to(game))
         require(actual.casefold() not in seen,"Collision dans le paquet : "+actual)
         seen.add(actual.casefold())
+        hashes[actual]=sha(src)
         if dst.exists():
-            require(dst.is_file() and sha(dst)==sha(src),"Conflit : "+actual+" existe déjà. Aucun fichier écrasé.")
+            require(dst.is_file() and sha(dst)==hashes[actual],"Conflit : "+actual+" existe déjà. Aucun fichier écrasé.")
             shared.append(actual)
             continue
         planned[actual]=src
@@ -639,14 +650,17 @@ def install(s,key, payload):
     print(f"{key} : {len(planned)} nouveaux fichiers, {len(payload)-len(planned)} identiques conservés.")
     require(AUTO or yes("Installer cette étape ?"),"Annulé.")
     # Journal avant la première copie : même une interruption reste récupérable.
-    s["stages"][key]={"files":list(planned),"dirs":list(dirs),"shared":shared,"status":"en cours"}
+    s["stages"][key]={"files":list(planned),"dirs":list(dirs),"shared":shared,"hashes":hashes,"status":"en cours"}
     s["owned_roots"]=sorted(set(s.get("owned_roots",[])) | {d for d in dirs if len(Path(d).parts)==1})
     persist(s)
     try:
         for rel,src in planned.items():
             dst=target(game,rel);dst.parent.mkdir(parents=True,exist_ok=True)
             with src.open("rb") as a,dst.open("xb") as b:shutil.copyfileobj(a,b)
-        s["stages"][key]["status"]="installé, test requis";persist(s)
+        s["stages"][key]["status"]="installé, test requis"
+        result=verify(game,s["stages"][key],target)
+        require(result["integrity"]=="verified","Contrôle après copie en échec.")
+        persist(s)
     except BaseException:
         rollback(s,key);raise
     print("Installation terminée. Lance GTA IV, teste, puis ferme-le.")

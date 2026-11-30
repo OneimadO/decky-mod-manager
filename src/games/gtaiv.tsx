@@ -1,0 +1,133 @@
+import React, {useEffect,useRef,useState} from "react";
+import {ButtonItem,PanelSection,PanelSectionRow,ConfirmModal,showModal,staticClasses} from "@decky/ui";
+import {callable,definePlugin,toaster} from "@decky/api";
+
+import {Status,getStatus,startAction,title,colors} from "../common";
+export function GTAIV({gameId,onBack}:{gameId:string;onBack:()=>void}){
+  const [s,setS]=useState<Status|null>(null);
+  const [starting,setStarting]=useState(false);
+  const [error,setError]=useState("");
+  const [log,setLog]=useState(false);
+  const [advanced,setAdvanced]=useState(false);
+  const alive=useRef(true);
+  const reading=useRef(false);
+  const refresh=async()=>{
+    if(reading.current)return;
+    reading.current=true;
+    try{const next=await getStatus(gameId);if(alive.current){setS(next);setError("");}}
+    catch(ex){if(alive.current)setError(String(ex));}
+    finally{reading.current=false;}
+  };
+  useEffect(()=>{
+    alive.current=true;void refresh();
+    const t=setInterval(()=>void refresh(),3500);
+    return()=>{alive.current=false;clearInterval(t);};
+  },[]);
+  const busy=starting||!s||s.busy;
+  const ready=!!s?.ready;
+  const permitted=ready&&s?.version==="1.2.0.59";
+  const stage=(key:string)=>s?.stages[key];
+  const run=async(a:string)=>{
+    setStarting(true);
+    try{
+      const res=await startAction(gameId,a);
+      toaster.toast({title,body:res.message});
+      if(!res.ok)setError(res.message);
+      else setS(old=>old?{...old,busy:true,job:{running:true,action:a}}:old);
+    }catch(ex){setError(String(ex));}
+    finally{setStarting(false);void refresh();}
+  };
+  const ask=(action:string,label:string,message:string,destructive=false)=>{
+    showModal(<ConfirmModal strTitle={label} strDescription={message} strOKButtonText={destructive?"Confirmer":"Continuer"}
+              strCancelButtonText="Annuler" bDestructiveWarning={destructive} onOK={()=>void run(action)}/>);
+  };
+  const note=(v:React.ReactNode,color=colors.muted)=><div style={{fontSize:12,color,lineHeight:"1.45",padding:"4px 0",whiteSpace:"pre-wrap"}}>{v}</div>;
+  const button=(label:string,act:string,desc:string,disable=false,destructive=false,confirm?:string)=><PanelSectionRow>
+      <ButtonItem layout="below" description={desc} disabled={busy||disable} onClick={()=>ask(act,label,confirm||"GTA IV et Rockstar Launcher doivent être fermés. L'opération va modifier uniquement les fichiers suivis de ce jeu.",destructive)}>{label}</ButtonItem>
+    </PanelSectionRow>;
+  const labels:Record<string,string>={verified:"✓ Fichiers vérifiés",anomaly:"⚠ Anomalie de fichiers",legacy:"? Ancien installateur · empreintes absentes",stale:"↻ Vérification requise",config:"⚠ Configuration modifiée"};
+  const mod=(key:string,label:string,desc:string,retired=false)=>{
+    const rec=stage(key);
+    if(retired&&!rec)return null;
+    const color=rec?.integrity==="verified"?colors.green:rec?.integrity==="anomaly"?colors.red:colors.yellow;
+    return <React.Fragment>
+      {rec&&<PanelSectionRow>{note(label+" · "+(labels[rec.integrity]||"À vérifier")+(rec.tested?" · Test en jeu confirmé":"")+"\n"+rec.verified+"/"+rec.files+" empreintes conformes"+(rec.missing?" · "+rec.missing+" absents":"")+(rec.changed?" · "+rec.changed+" modifiés":"")+(rec.config?" · "+rec.config+" réglages modifiés":"")+(rec.unknown?" · "+rec.unknown+" sans empreinte":""),color)}</PanelSectionRow>}
+      {button((rec?"Désactiver · ":"Activer · ")+label,(rec?"off:":"on:")+key,rec?rec.status:desc,rec?!ready:!permitted,!!rec,
+        rec?"Les fichiers suivis sont retirés et archivés. Relance le jeu après toute modification.":"Installe depuis la source publique, sans écraser d'autres mods. Ferme GTA IV.")}
+      {rec&&advanced&&button("Vérifier · "+label,"verify:"+key,"Empreintes SHA-256 de tous les fichiers, sans modifier le jeu.",!ready)}
+      {rec&&advanced&&rec.integrity==="verified"&&!rec.tested&&button("Confirmer test · "+label,"confirm:"+key,"Seulement après avoir constaté le fonctionnement réel dans le jeu.",!ready,false,"As-tu réellement relancé GTA IV et observé ce mod en fonctionnement ? Quitte le jeu avant de confirmer.")}
+      {rec&&advanced&&rec.details?.map((x,i)=><PanelSectionRow key={i}>{note(x,colors.yellow)}</PanelSectionRow>)}
+    </React.Fragment>;
+  };
+  return <div>
+    <PanelSection>
+      <PanelSectionRow><ButtonItem onClick={onBack}>← Tous les jeux</ButtonItem></PanelSectionRow>
+      <PanelSectionRow><div style={{background:colors.surface,borderRadius:8,padding:12}}>
+        <div style={{fontSize:10,letterSpacing:1.5,color:colors.green,fontWeight:700}}>STEAM DECK LCD · SOLO · 0.2.0 BÊTA</div>
+        <div style={{fontSize:19,fontWeight:700,margin:"6px 0"}}>Liberty City RP</div>
+        {note(ready?("GTA IV "+s?.version+" · "+Object.keys(s?.stages||{}).length+" modules suivis"):(s?.error||"Recherche de GTA IV…"),ready?colors.green:colors.yellow)}
+        {s?.free!==undefined&&note("Espace libre interne : "+(s.free/1073741824).toFixed(1)+" Gio")}
+        {note("Sources publiques · aucun Nexus · aucune nouvelle installation .NET")}
+      </div></PanelSectionRow>
+      {busy&&<PanelSectionRow>{note(s?.job?.action?"Opération : "+s.job.action+"… Ne lance pas le jeu.":"Vérification…",colors.yellow)}</PanelSectionRow>}
+      {s?.job&&!s.job.running&&s.job.message&&<PanelSectionRow>{note(s.job.message,s.job.ok?colors.green:colors.red)}</PanelSectionRow>}
+      {error&&<PanelSectionRow>{note(error,colors.red)}</PanelSectionRow>}
+      {!ready&&<PanelSectionRow>{note("Installe GTA IV Complete Edition (Steam). Lance-le une fois et connecte Rockstar avant de quitter.")}</PanelSectionRow>}
+      {ready&&!permitted&&<PanelSectionRow>{note("Installation bloquée : version ciblée 1.2.0.59.",colors.red)}</PanelSectionRow>}
+      <PanelSectionRow><ButtonItem disabled={starting} onClick={()=>void refresh()}>Actualiser</ButtonItem></PanelSectionRow>
+    </PanelSection>
+    <PanelSection title="CONTRÔLE DES MODS">
+      {button("Vérifier tous les mods","verify","Relit tous les fichiers et contrôle SHA-256. Aucun changement dans le jeu.",!ready,false,"Lancer une vérification complète ? Elle peut prendre quelques minutes sur les packs volumineux.")}
+      <PanelSectionRow>{note("Vert = fichiers conformes, pas preuve de chargement en jeu. Les anciens modules sans empreinte restent non certifiés. Relance GTA IV pour appliquer les changements.")}</PanelSectionRow>
+      <PanelSectionRow><ButtonItem disabled={busy} onClick={()=>setAdvanced(!advanced)}>{advanced?"Masquer les détails":"Détails / confirmer les tests en jeu"}</ButtonItem></PanelSectionRow>
+    </PanelSection>
+    <PanelSection title="PACK PRINCIPAL">
+      {!s?.protontricks&&button("Installer Protontricks","install_protontricks","Flatpak officiel Flathub (sans sudo)",!ready)}
+      {button("Installer / reprendre le pack","base","FusionFix, intérieurs, textures, voitures, PNJ +25 %, partie libre si profil unique.",!permitted,false,"Le pack installe les dépendances Proton nécessaires (une copie de sécurité peut prendre plusieurs Gio), puis les mods et une sauvegarde dans un nouvel emplacement. Ferme GTA IV et Rockstar.")}
+      {button("Préparer Proton","prepare_proton","Installe d3dx9_43 puis remet Windows 10 dans le préfixe de GTA IV.",!permitted)}
+      {button("Réparer Windows / Proton","repair_windows","Erreur Windows XP/Vista après .NET ? Rétablit Windows 10 sans réinitialiser le préfixe.",!ready||!s?.protontricks,false,"Quitte GTA IV et Rockstar Launcher. Cette commande rétablit la version Windows 10 du préfixe Proton GTA IV, sans supprimer les mods, les sauvegardes ni .NET.")}
+      <PanelSectionRow>{note('FusionFix : choisis Proton Experimental, ou ajoute dans les propriétés Steam du jeu : WINEDLLOVERRIDES="dinput8=n,b" %command%. Une seule fois.')}</PanelSectionRow>
+      {mod("fusionfix","FusionFix","Base graphique et ASI loader")}
+      {mod("unlocked","Liberty Unlocked","Intérieurs accessibles")}
+      {mod("textures","Textures HD légères","Pack de textures divers")}
+      {mod("dayl","DayL Natural Timecycle","Lumière naturelle · option expérimentale sans ENB. Arrêt si conflit.")}
+      {mod("cars","Voitures réelles","GCU Car Pack")}
+    </PanelSection>
+    <PanelSection title="POPULATION">
+      {mod("population","Densité de piétons","+25 % conseillé")}
+      {mod("pedactions","Various Pedestrian Actions","Animations PNJ · option expérimentale, variante standard seulement.")}
+      <PanelSectionRow>{note(stage("population")?"Plafonds piétons : +"+stage("population")?.percent+" %":"Population d'origine")}</PanelSectionRow>
+      {[15,25,40,0].map(p=><React.Fragment key={p}>{button(p===0?"Population d'origine":"+"+p+" %","pop:"+p,p===25?"Conseillé sur LCD":p===40?"Expérimental":p===0?"Retire le changement":"Prudent",!permitted||!stage("fusionfix"),p===0)}</React.Fragment>)}
+    </PanelSection>
+    <PanelSection title="PARTIE LIBRE">
+      <PanelSectionRow>{note(s?.save?"✓ Une partie importée est présente. Pause → Jeu → Charger une partie.":"Histoire terminée à 100 % : explore Liberty City sans refaire les missions.",s?.save?colors.green:colors.muted)}</PanelSectionRow>
+      {s?.profiles?.length===1?button("Importer partie libre","save","Nouvel emplacement ; tes saves restent intactes.",!permitted||!!s.save):
+       s?.profiles?.map(p=><React.Fragment key={p.id}>{button("Importer · "+p.label,"save:"+p.id,"Sélectionne le profil Rockstar à utiliser.",!permitted||!!s.save)}</React.Fragment>)}
+      {!s?.profiles?.length&&<PanelSectionRow>{note("Aucun profil détecté. Démarre le jeu jusqu'au premier moment jouable, puis quitte.")}</PanelSectionRow>}
+      {button("Retirer la partie importée","save_remove","Seulement si la save créée ici est restée identique.",!ready||!s?.save,true,"Supprime uniquement la sauvegarde importée par ce plugin si elle n'a jamais été modifiée. Toutes tes parties et ta progression personnelle sont conservées.")}
+    </PanelSection>
+    <PanelSection title="MODE LIBRE SANS .NET">
+      <PanelSectionRow>{note("Alternative conseillée si Overhaul échoue. Liberty's Legacy nécessite son archive 2.4.1 de l'auteur (GTAForums), dans Téléchargements. Le hook natif est installé automatiquement si nécessaire.")}</PanelSectionRow>
+      {mod("trainer","Liberty's Legacy","Personnages, véhicules et options libres ; sans .NET")}
+    </PanelSection>
+    <PanelSection title="ANCIENS MODULES / AVANCÉ">
+      <PanelSectionRow>{note("Le RP .NET n’est plus proposé. Les anciens fichiers sont détectés et peuvent être retirés. Le trainer natif ne remplace pas un véritable système RP complet.",colors.yellow)}</PanelSectionRow>
+      {mod("overhaul","Overhaul historique","",true)}
+      {mod("activities","Activities historique","",true)}
+      {mod("survival","Survival historique","",true)}
+      {mod("hook","ScriptHookDotNet historique","",true)}
+      {advanced&&mod("native","Hook natif","Pour trainer sans .NET")}
+      {advanced&&<PanelSectionRow>{note("Réglages LCD : résolution 1280×800, limite 30 FPS, textures élevées, ombres moyennes, distance de vue 25, détail 30, circulation 30. À ajuster après test.")}</PanelSectionRow>}
+    </PanelSection>
+    <PanelSection title="STOCKAGE / RETOUR D'ORIGINE">
+      {button("Estimer l'espace récupérable","measure","Mods, téléchargements, archives Proton et shaders GTA IV.",!ready)}
+      {typeof s?.job?.estimate==="number"&&<PanelSectionRow>{note("Estimation : "+(s.job.estimate/1073741824).toFixed(2)+" Gio",colors.green)}</PanelSectionRow>}
+      {button("Vider le cache","cache","Archives téléchargées + shaders GTA IV uniquement.",false,true,"Efface les téléchargements du pack et le cache shader de GTA IV. Les shaders pourront être retéléchargés ou recréés. Garde les mods actifs et les sauvegardes.")}
+      {button("Désinstaller + libérer l'espace","clean","Retire tous les modules suivis et leurs archives, restaure Proton si une copie existe.",!ready,true,"Suppression définitive des mods suivis, de leurs archives, caches GTA IV et copies Proton du pack. Les saves sont sauvegardées et le jeu d'origine conservé. Les dossiers de mods créés par notre pack (plugins/update/scripts) seront supprimés avec leurs résidus, y compris tes éventuels ajouts manuels dans ces dossiers. Les autres fichiers non suivis ne sont pas supprimés. Quitte GTA IV et Rockstar avant de confirmer.")}
+      {button("Restaurer / nettoyer Proton","clean_proton","Seulement après retrait des mods ; copies de sauvegardes préservées.",!ready||Object.keys(s?.stages||{}).length>0,true,"Restaure le préfixe Proton sauvegardé (si disponible) et efface les anciennes copies du pack. Les données et paramètres hors sauvegardes de l'ancien préfixe ne seront plus récupérables.")}
+      <PanelSectionRow>{note("Désinstalle les mods depuis ce menu AVANT de désinstaller le plugin Decky. Ne supprime jamais le compatdata actif manuellement.")}</PanelSectionRow>
+      <PanelSectionRow><ButtonItem onClick={()=>setLog(!log)}>{log?"Masquer journal":"Afficher journal"}</ButtonItem></PanelSectionRow>
+      {log&&<PanelSectionRow><div style={{whiteSpace:"pre-wrap",overflowWrap:"anywhere",fontSize:11,background:"#111820",padding:8,color:"#d4dce8"}}>{s?.log||"Journal vide."}</div></PanelSectionRow>}
+    </PanelSection>
+  </div>;
+}
