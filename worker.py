@@ -1,0 +1,402 @@
+"""Worker non-root, shared journal with the earlier desktop installer."""
+import json, os, sys, re, shutil, fcntl, subprocess, tempfile, hashlib, time, stat
+from pathlib import Path
+import engine as e
+
+DATA=e.DATA
+JOB=DATA/"decky-job.json"
+LOG=DATA/"decky.log"
+MODS=("fusionfix","unlocked","textures","cars","population","native","hook","overhaul","trainer")
+BASE=("fusionfix","unlocked","textures","cars","population")
+ARCH=re.compile(r"12210\.deckrp-(?:backup|after)-\d{8}-\d{6}-\d{1,6}")
+ROOTS={"plugins","update","scripts","liberty's legacy","gta4sounds"}
+ACTIONS={"base","prepare_proton","repair_windows","rp","measure","clean","cache","clean_proton","save_remove","trainer","install_protontricks"}
+
+def write_json(path, obj):
+    tmp=path.with_suffix(".tmp")
+    with tmp.open("w", encoding="utf-8") as f:
+        json.dump(obj,f,ensure_ascii=False); f.flush();os.fsync(f.fileno())
+    tmp.replace(path)
+
+def safe_data(create=True):
+    e.require(os.geteuid()!=0,"Decky doit exécuter le plugin comme utilisateur normal, jamais root.")
+    e.require(DATA.resolve()==DATA,"Dossier de données redirigé : arrêt.")
+    if create: DATA.mkdir(parents=True,exist_ok=True)
+    for n in ("etat.json","etat.tmp","lock","saves","downloads","backups","tmp","decky-job.json","decky-job.tmp","decky.log"):
+        e.require(not (DATA/n).is_symlink(),"Lien non autorisé dans le dossier de données : "+n)
+
+def locations():
+    games=[]; prefixes=[]
+    for lib in e.steam_libraries():
+        app=lib/"steamapps"
+        m=app/"appmanifest_12210.acf"
+        if m.is_file():
+            match=re.search(r'"installdir"\s*"([^"]+)"',m.read_text(errors="replace"))
+            if match:
+                name=match.group(1)
+                if Path(name).name==name and name not in (".",".."):
+                    base=app/"common"/name
+                    for game in (base/"GTAIV",base):
+                        if (game/"GTAIV.exe").is_file() and game.resolve()==game:
+                            games.append(game)
+        p=app/"compatdata/12210"
+        if (p/"pfx/system.reg").is_file() and p.resolve()==p and not (p/"pfx").is_symlink():
+            prefixes.append(p)
+    return list(dict.fromkeys(games)),list(dict.fromkeys(prefixes))
+
+def state(require_game=True):
+    if e.STATE.exists():
+        s=json.loads(e.STATE.read_text())
+        e.require(isinstance(s.get("stages"),dict),"Journal invalide.")
+        if require_game:
+            games,prefixes=locations()
+            e.require(Path(s["game"]) in games and Path(s["prefix"]) in prefixes,
+                      "Installation déplacée ou préfixe introuvable. Aucun fichier modifié.")
+        return s
+    games,prefixes=locations()
+    e.require(len(games)==1,"GTA IV Steam introuvable ou plusieurs installations. Installe/lance le jeu depuis Steam.")
+    e.require(len(prefixes)==1,"Lance GTA IV une première fois, connecte Rockstar, puis quitte.")
+    return {"game":str(games[0]),"prefix":str(prefixes[0]),"stages":{},"dependencies":{},"saves":[]}
+
+def profiles(prefix):
+    # Complete Edition can use LOCALAPPDATA; older profiles can be in Documents.
+    u=Path(prefix)/"pfx/drive_c/users/steamuser"
+    out=[]
+    for root in (u/"Documents",u/"My Documents",u/"AppData/Local",u/"Local Settings/Application Data"):
+        root=root/"Rockstar Games/GTA IV"
+        for parent in (root/"Profiles",root/"savegames"):
+            if not parent.is_dir():continue
+            if any(p.is_file() and re.fullmatch(r"SGTA4\d\d",p.name,re.I) for p in parent.iterdir()):out.append(parent.resolve())
+            for p in parent.iterdir():
+                if p.is_dir() and (re.fullmatch(r"[0-9a-fA-F]{8,32}",p.name) or any(x.is_file() and re.fullmatch(r"SGTA4\d\d",x.name,re.I) for x in p.iterdir())):
+                    out.append(p.resolve())
+    return sorted(set(out),key=str)
+e.profile_dirs=profiles
+
+def profile_key(p):return hashlib.sha256(str(p).encode()).hexdigest()[:16]
+def sgta(p):return p.is_file() and not p.is_symlink() and re.fullmatch(r"SGTA4\d\d",p.name,re.I)
+def proton():
+    if shutil.which("protontricks"): return ["protontricks"]
+    if shutil.which("flatpak") and subprocess.run(["flatpak","info","com.github.Matoking.protontricks"],stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL).returncode==0:
+        return ["flatpak","run","com.github.Matoking.protontricks"]
+    raise e.Stop("Protontricks absent. Utilise le bouton Installer Protontricks, puis réessaie.")
+e.proton_cmd=proton
+
+def install_save(s,key=""):
+    e.guard()
+    if any(Path(p).is_file() for p in s.get("saves",[])):
+        print("Une sauvegarde a déjà été importée ; aucun doublon.");return
+    profs=profiles(Path(s["prefix"]))
+    if key:profs=[p for p in profs if profile_key(p)==key]
+    e.require(len(profs)==1,"Choisis le profil Rockstar dans le panneau. Si aucun profil, lance le jeu jusqu'au premier moment jouable et quitte.")
+    profile=profs[0]
+    # Only recognized paths, never replace a saved game.
+    names={p.name.casefold() for p in profile.iterdir()}
+    slot=next((profile/f"SGTA4{i:02}" for i in range(12) if f"sgta4{i:02}" not in names),None)
+    e.require(slot,"Aucun emplacement libre ; aucun fichier écrasé.")
+    with tempfile.TemporaryDirectory(prefix="deckrp-save-") as td:
+        root=e.source_root(e.public_download("save"),td)
+        srcs=[p for p in e.files_under(root) if sgta(p) and p.name.upper()=="SGTA400"]
+        e.require(len(srcs)==1,"Archive 100 % ambiguë : import arrêté.")
+        src=srcs[0];e.require(1024<src.stat().st_size<64*1024**2,"Sauvegarde invalide.")
+        backup=DATA/"saves"/("avant-import-"+e.stamp());backup.mkdir(parents=True)
+        for p in profile.iterdir():
+            if sgta(p):shutil.copy2(p,backup/p.name)
+        with src.open("rb") as a,slot.open("xb") as b:shutil.copyfileobj(a,b)
+        s.setdefault("saves",[]).append(str(slot))
+        s.setdefault("decky_imports",{})[str(slot)]=e.sha(slot);e.persist(s)
+    print("Partie terminée importée dans",slot.name,". Dans GTA IV : Pause > Jeu > Charger une partie.")
+
+def save_remove(s):
+    # Save created by this plugin only, if unmodified. Modified slots = player's progress.
+    allowed=set(profiles(Path(s["prefix"])))
+    for p,digest in list(s.get("decky_imports",{}).items()):
+        f=Path(p)
+        if f.parent in allowed and sgta(f) and e.sha(f)==digest:
+            f.unlink();s["decky_imports"].pop(p);s["saves"]=[x for x in s.get("saves",[]) if x!=p]
+            print("Sauvegarde importée non modifiée retirée :",f.name)
+        else:print("Sauvegarde modifiée, déplacée ou incertaine : conservée.")
+    e.persist(s)
+
+def module(s,key):
+    e.guard()
+    if key in s["stages"]:print(key,"déjà actif.");return
+    if key=="fusionfix":e.fusion(s)
+    else:
+        e.require("fusionfix" in s["stages"],"Installe FusionFix d'abord.")
+        if key=="cars":e.install_cars(s)
+        elif key=="population":e.population(s,25)
+        elif key in ("unlocked","textures","overhaul"):e.add_mod(s,key)
+        elif key=="native":
+            e.require("hook" not in s["stages"],"Hook complet déjà actif.")
+            e.hook(s,native_only=True)
+        elif key=="hook":
+            e.require("dotnet472" in s.get("dependencies",{}),".NET requis : utilise le bouton RP expérimental.")
+            e.hook(s)
+        elif key=="trainer":
+            candidates=[p for p in e.download_dir().iterdir() if p.is_file() and "liberty" in p.name.casefold() and re.search(r"2[. _-]4[. _-]1",p.name) and e.archive_magic(p)] if e.download_dir().is_dir() else []
+            e.require(len(candidates)==1,"Trainer optionnel : place l'archive 2.4.1 de GTAForums dans Téléchargements (pas de lien public direct validé).")
+            e.trainer_archive=lambda:candidates[0]
+            e.add_mod(s,key)
+    print(key,": fichiers installés ; vérifier en jeu.")
+
+def disable(s,key):
+    e.guard()
+    if key not in s["stages"]:return
+    e.require(key!="fusionfix" or len(s["stages"])==1,"Retire les modules dépendants d'abord (ou Nettoyage complet).")
+    e.require(key not in ("hook","native") or not any(k in s["stages"] for k in ("trainer","overhaul","activities","survival")),"Retire les mods RP/trainer d'abord.")
+    shared={r for k,rec in s["stages"].items() if k!=key for r in rec.get("shared",[])}
+    e.require(not (set(s["stages"][key]["files"]) & shared),"Un autre module partage ces fichiers : retire-le d'abord.")
+    e.rollback(s,key)
+
+def archives(prefix):
+    prefix=Path(prefix)
+    if not (prefix.name=="12210" and prefix.parent.name=="compatdata" and prefix.resolve()==prefix and prefix.parent.is_dir()):return []
+    return [p for p in prefix.parent.iterdir() if ARCH.fullmatch(p.name) and not p.is_symlink() and p.is_dir() and (p/"pfx/system.reg").is_file() and not (p/"pfx").is_symlink()]
+
+def tree_size(path):
+    # Allocated bytes, estimate (hardlinks/reflinks may differ).
+    path=Path(path)
+    if path.is_symlink() or not path.exists():return 0
+    total=0
+    if path.is_file():return path.stat().st_blocks*512
+    for root,ds,fs in os.walk(path,followlinks=False):
+        for n in fs:
+            p=Path(root)/n
+            try:
+                st=p.lstat()
+                if stat.S_ISREG(st.st_mode):total+=st.st_blocks*512
+            except FileNotFoundError:pass
+    return total
+
+def purge_one(p,allowed_parent,name=None):
+    p=Path(p);allowed_parent=Path(allowed_parent)
+    e.require(p.parent==allowed_parent and (name is None or p.name==name) and p.resolve()==p and not p.is_symlink(),"Chemin de nettoyage refusé : "+str(p))
+    if not p.exists():return
+    size=tree_size(p)
+    if p.is_dir():
+        e.require(shutil.rmtree.avoids_symlink_attacks,"Suppression sécurisée indisponible.")
+        shutil.rmtree(p)
+    else:p.unlink()
+    print(f"Effacé : {p.name} (~{size/1024**2:.0f} Mio)")
+
+def cache(s,shaders=False):
+    purge_one(DATA/"downloads",DATA,"downloads")
+    purge_one(DATA/"tmp",DATA,"tmp")
+    for n in ("GTAIV.EFLC.FusionFix-v5.1.2.zip","GTAIV.EFLC.FusionFix-v5.1.2.zip.part"):
+        purge_one(DATA/n,DATA,n)
+    if shaders:
+        for lib in e.steam_libraries():
+            parent=lib/"steamapps/shadercache"
+            if parent.is_dir() and parent.resolve()==parent:
+                purge_one(parent/"12210",parent,"12210")
+    print("Caches du pack effacés. Les shaders GTA IV se recréeront si Steam/le jeu en a besoin.")
+
+def backupsaves(prefix,label):
+    # Separate snapshots of all SGTA4 files. External profile directories aren't deleted.
+    root=DATA/"saves"/(label+"-"+e.stamp());root.mkdir(parents=True)
+    records=[]
+    for i,p in enumerate(profiles(prefix)):
+        for f in p.iterdir():
+            if not sgta(f):continue
+            dst=root/str(i)/f.name;dst.parent.mkdir(parents=True,exist_ok=True)
+            shutil.copy2(f,dst);e.require(e.sha(f)==e.sha(dst),"Copie save non vérifiée : arrêt.")
+            records.append((f,dst))
+    print("Copies vérifiées :",len(records),"dans",root)
+    return records
+
+def clean_prefix(s):
+    prefix=Path(s["prefix"])
+    candidates=archives(prefix)
+    snap=Path(s.get("snapshot","/inexistant"))
+    e.require(not s.get("snapshot") or snap in candidates,"Snapshot enregistré invalide : aucun préfixe archivé supprimé.")
+    if s.get("snapshot"):
+        e.require(not s["stages"],"Retire les mods avant de restaurer Proton.")
+        latest=backupsaves(prefix,"avant-restauration")
+        backupsaves(snap,"ancien-proton")
+        # e.restore_prefix renames both directories transactionally, doesn't delete the current one.
+        e.restore_prefix(s)
+        for original,backup in latest:
+            # If active saves were internal, put latest progress back into the restored prefix.
+            if original.is_relative_to(prefix):
+                dest=prefix/original.relative_to(prefix)
+                if dest.resolve()==dest and dest.parent.resolve().is_relative_to(prefix):
+                    dest.parent.mkdir(parents=True,exist_ok=True)
+                    tmp=dest.with_name(dest.name+".deckrp.tmp")
+                    e.require(not tmp.exists() and not dest.is_symlink(),"Destination save incertaine. Copies conservées.")
+                    shutil.copy2(backup,tmp);e.require(e.sha(tmp)==e.sha(backup),"Copie save invalide.")
+                    tmp.replace(dest)
+                else:print("Save interne non réinjectée ; disponible dans",backup)
+        print("Préfixe Proton initial remis en place ; progression récente recopiée si chemin sûr.")
+    elif s.get("dependencies"):
+        print("Aucun snapshot valide. Dépendances du préfixe ACTIF conservées : pas de suppression dangereuse.")
+    # Archive every remaining recognized former prefix, copy saves first.
+    for p in archives(prefix):
+        backupsaves(p,"archive-proton")
+        purge_one(p,prefix.parent)
+    print("Archives Proton retirées. Le préfixe actif et les copies de sauvegardes restent intacts.")
+
+def clean(s):
+    game=Path(s["game"])
+    for k in list(s["stages"])[::-1]:disable(s,k)
+    # Full deletion is explicitly confirmed by the user. Only roots registered as
+    # created by this pack qualify. If the game has changed version, be conservative.
+    pristine_version=e.version(game/"GTAIV.exe")== (1,2,0,59)
+    for rel in s.get("owned_roots",[]):
+        if rel.casefold() in ROOTS and (game/rel).is_dir():
+            p=e.target(game,rel)
+            if pristine_version:purge_one(p,game,p.name)
+            else:
+                try:p.rmdir()
+                except OSError:print("Version différente : résidus conservés :",p)
+    s["owned_roots"]=[];e.persist(s)
+    purge_one(game/".deck-rp-recovery",game,".deck-rp-recovery")
+    cache(s,True)
+    # Remove unused small install backups only if no outstanding Steam config record.
+    if not s.get("steam_launch"):
+        purge_one(DATA/"backups",DATA,"backups")
+    else:print("Ancien script : retire manuellement l'option WINEDLLOVERRIDES dans Steam si nécessaire.")
+    clean_prefix(s)
+    print("Nettoyage terminé. GTAIV.exe, jeu de base, préfixe actif, sauvegardes protégés.")
+    print("Si des mods externes existaient, ils ne sont pas effacés ; vérifier intégrité Steam au besoin.")
+
+def repair_windows():
+    e.guard()
+    print("Réparation Proton : rétablissement de Windows 10.",flush=True)
+    subprocess.run(proton()+["-c","winecfg -v win10",e.APP],check=True,timeout=180)
+    print("Commande terminée. Relance GTA IV pour vérifier Rockstar Launcher.",flush=True)
+
+def prepare_proton(s,experimental=False):
+    proton() # prerequisite, no surprise install from other sources
+    try:
+        if "d3dx9_43" not in s.get("dependencies",{}):e.dependencies(s,"d3dx9_43")
+        if experimental:
+            if "vcrun2022" not in s.get("dependencies",{}):e.dependencies(s,"vcrun2022")
+            if "dotnet472" not in s.get("dependencies",{}):e.dependencies(s,"dotnet472")
+    except BaseException as original:
+        # Winetricks may leave XP/Win7 selected if .NET installation fails.
+        try:repair_windows()
+        except Exception as fix:
+            raise e.Stop(f"Installation interrompue : {original}. Réparation Windows 10 également en échec : {fix}. Ferme GTA IV puis utilise Réparer Windows / Proton.") from original
+        raise
+    else:repair_windows()
+    print("FusionFix : sélectionne Proton Experimental ou configure dans les options Steam : "+e.LAUNCH)
+
+def measure(s):
+    game=Path(s["game"]);prefix=Path(s["prefix"])
+    groups={"mods actifs":sum(tree_size(e.target(game,r)) for rec in s["stages"].values() for r in rec["files"]),
+            "téléchargements":tree_size(DATA/"downloads")+tree_size(DATA/"tmp"),
+            "archives mods":tree_size(game/".deck-rp-recovery"),
+            "archives Proton":sum(tree_size(p) for p in archives(prefix)),
+            "shaders GTA IV":sum(tree_size(l/"steamapps/shadercache/12210") for l in e.steam_libraries())}
+    for k,b in groups.items():print(f"{k} : {b/1024**3:.2f} Gio")
+    print(f"Total estimé : {sum(groups.values())/1024**3:.2f} Gio (pas garanti si fichiers liés/compressés).")
+    return sum(groups.values())
+
+def valid_action(a):
+    return a in ACTIONS or (a.startswith("on:") or a.startswith("off:")) and a.split(":",1)[1] in MODS or a in ("pop:0","pop:15","pop:25","pop:40") or a=="save" or re.fullmatch(r"save:[a-f0-9]{16}",a) is not None
+
+def run_action(a,s):
+    e.require(valid_action(a),"Action inconnue.")
+    e.AUTO=True;e.yes=lambda _:True
+    e.guard()
+    cleanup=a in ("measure","clean","cache","clean_proton","save_remove","repair_windows") or a.startswith("off:")
+    if not cleanup and a!="install_protontricks":
+        e.require(e.version(Path(s["game"])/"GTAIV.exe")== (1,2,0,59),"Version non validée pour ce pack (cible 1.2.0.59).")
+        e.require(not any(x["status"]=="en cours" for x in s["stages"].values()),"Installation interrompue : retire les modules incomplets d'abord.")
+    if a=="base":
+        prepare_proton(s)
+        module(s,"fusionfix")
+        errors=[]
+        for k in BASE[1:]:
+            try:module(s,k)
+            except Exception as ex: errors.append(k+": "+str(ex));print("Option non installée :",errors[-1])
+        if len(profiles(Path(s["prefix"])))==1:
+            try:install_save(s)
+            except Exception as ex:errors.append("save : "+str(ex));print(errors[-1])
+        else: print("Sélectionne ton profil dans le menu Sauvegarde pour importer la partie libre.")
+        e.require(not errors,"Pack partiel. "+ "; ".join(errors))
+    elif a=="prepare_proton":prepare_proton(s)
+    elif a=="repair_windows":repair_windows()
+    elif a=="rp":
+        e.require("fusionfix" in s["stages"],"Installe FusionFix d'abord.")
+        e.require("native" not in s["stages"],"Retire le hook natif et trainer avant le hook complet.")
+        prepare_proton(s,True);module(s,"hook");module(s,"overhaul")
+    elif a=="measure":return measure(s)
+    elif a=="clean":clean(s)
+    elif a=="cache":cache(s,True)
+    elif a=="clean_proton":
+        e.require(not s["stages"],"Désactive les mods avant de restaurer Proton.");clean_prefix(s)
+    elif a=="save_remove":save_remove(s)
+    elif a=="save" or a.startswith("save:"):install_save(s,a.partition(":")[2])
+    elif a=="trainer":module(s,"trainer")
+    elif a=="install_protontricks":
+        e.require(shutil.which("flatpak"),"Flatpak introuvable.")
+        subprocess.run(["flatpak","install","--user","-y","flathub","com.github.Matoking.protontricks"],check=True,timeout=1800)
+    elif a.startswith("on:"):module(s,a[3:])
+    elif a.startswith("off:"):disable(s,a[4:])
+    elif a.startswith("pop:"):e.population(s,int(a[4:]))
+    return None
+
+def status():
+    safe_data(False)
+    job={}
+    if JOB.is_file():job=json.loads(JOB.read_text())
+    busy=False
+    if (DATA/"lock").is_file():
+        with (DATA/"lock").open("r") as f:
+            try:fcntl.flock(f,fcntl.LOCK_EX|fcntl.LOCK_NB)
+            except BlockingIOError:busy=True
+    if job.get("running") and not busy:
+        # Startup race: a newly spawned worker may not have taken lock yet.
+        if time.time()-job.get("started",0)>10:
+            job={**job,"running":False,"ok":False,"message":"Opération interrompue. Journal conservé."}
+    tail=""
+    if LOG.is_file():
+        with LOG.open("rb") as f:
+            f.seek(max(0,LOG.stat().st_size-6000));tail=f.read().decode(errors="replace")
+    result={"busy":busy or job.get("running",False),"job":job,"log":tail[-3600:],"ready":False,"stages":{},"profiles":[],"save":False}
+    try:
+        s=state()
+        v=e.version(Path(s["game"])/"GTAIV.exe")
+        result.update(ready=True,game=s["game"],version=".".join(map(str,v)) if v else "inconnue",
+                      stages={k:{"status":r["status"],"percent":r.get("percent"),"missing":sum(not (Path(s["game"])/rel).is_file() for rel in r["files"])} for k,r in s["stages"].items()},
+                      profiles=[{"id":profile_key(p),"label":p.name} for p in profiles(Path(s["prefix"]))],
+                      save=any(Path(p).is_file() for p in s.get("saves",[])),
+                      dependencies=s.get("dependencies",{}),
+                      snapshot=bool(s.get("snapshot")),
+                      free=shutil.disk_usage(DATA.parent if DATA.parent.exists() else e.HOME).free,
+                      protontricks=bool(shutil.which("protontricks")) or bool(shutil.which("flatpak") and subprocess.run(["flatpak","info","com.github.Matoking.protontricks"],stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL).returncode==0))
+    except Exception as ex:result["error"]=str(ex)
+    return result
+
+def main():
+    if len(sys.argv)>1 and sys.argv[1]=="status":
+        try:print(json.dumps(status(),ensure_ascii=False))
+        except Exception as ex:print(json.dumps({"ready":False,"busy":False,"error":str(ex),"stages":{},"profiles":[]}))
+        return
+    a=sys.argv[1] if len(sys.argv)==2 else ""
+    safe_data()
+    e.require(valid_action(a),"Action inconnue.")
+    with (DATA/"lock").open("a") as lock:
+        try:fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
+        except BlockingIOError:print("Autre opération en cours.");return
+        # Large extraction goes to disk, not the SteamOS RAM-backed /tmp.
+        if a not in ("cache","clean","clean_proton","measure","save_remove","repair_windows") and not a.startswith("off:"):
+            (DATA/"tmp").mkdir(exist_ok=True);tempfile.tempdir=str(DATA/"tmp")
+        started=time.time();write_json(JOB,{"running":True,"action":a,"started":started})
+        try:
+            print("\n---",time.strftime("%Y-%m-%d %H:%M:%S"),a,"---",flush=True)
+            if a=="cache":
+                e.AUTO=True;e.guard();cache({},True);space=None
+            else:
+                s=state()
+                if not e.STATE.exists():e.persist(s)
+                space=run_action(a,s)
+            write_json(JOB,{"running":False,"ok":True,"action":a,"started":started,"message":"Terminé — tester en jeu si installation.","estimate":space})
+        except BaseException as ex:
+            print("ARRÊT SÛR :",str(ex),flush=True)
+            write_json(JOB,{"running":False,"ok":False,"action":a,"started":started,"message":str(ex)})
+            if isinstance(ex,(KeyboardInterrupt,SystemExit)):raise
+
+if __name__=="__main__":main()
