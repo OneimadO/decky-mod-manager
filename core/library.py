@@ -161,6 +161,9 @@ def steam_apps(home,warnings):
                         if candidate.is_file() and candidate.resolve()==candidate:
                             exe=candidate;path=candidate.parent;break
                 row=make_row("Steam",name or d,path,a,steam=True,appid=a,exe=exe,path_kind=kind,library=library)
+                size=strval(v.get("sizeondisk"))
+                if size.isdigit() and len(size)<=16:row["declared_bytes"]=int(size)
+                row["install_root"]=str(base.resolve())
                 rows.append(row)
             except (OSError,ValueError,RuntimeError,TypeError) as e:warnings.append("Manifeste Steam illisible : "+p.name)
     return rows

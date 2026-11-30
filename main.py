@@ -1,12 +1,12 @@
 """Decky RPC bridge: local catalog + static adapter dispatch, no arbitrary commands."""
-import asyncio, json, os, subprocess, sys
+import asyncio, json, os, subprocess, sys, time, shutil, fcntl
 from pathlib import Path
 import decky
 
 HERE=Path(__file__).resolve().parent
 sys.path.insert(0,str(HERE))
 from games.registry import GAMES
-from core import library
+from core import library, storage
 
 class Plugin:
     async def _main(self):
@@ -14,6 +14,8 @@ class Plugin:
         self.mutex=asyncio.Lock()
         self.home=Path(decky.DECKY_USER_HOME).resolve()
         self.catalog={}
+        self.storage_cache={}
+        self.storage_mutex=asyncio.Lock()
         self.env=os.environ.copy()
         for k in ("LD_LIBRARY_PATH","LD_PRELOAD","PYTHONPATH","PYTHONHOME"):
             self.env.pop(k,None)
@@ -35,11 +37,66 @@ class Plugin:
         self._check()
         result=await asyncio.to_thread(library.discover,self.home)
         self.catalog={r["id"]:r for r in result["games"]}
+        self.storage_cache.clear()
         return result
 
     async def get_games(self):
         try:return await self._scan()
         except Exception as ex:return {"games":[],"warnings":[],"error":str(ex)}
+
+    async def measure_game(self,game_id,force=False):
+        try:
+            self._check()
+            if not isinstance(game_id,str) or not isinstance(force,bool):raise RuntimeError("Requête invalide.")
+            if game_id not in self.catalog:await self._scan()
+            row=self.catalog.get(game_id)
+            if not row or not row.get("path"):raise RuntimeError("Dossier du jeu non résolu.")
+            root=Path(row.get("install_root") or row["path"])
+            if root.resolve()!=root or not library.user_game_dir(root,self.home):
+                raise RuntimeError("Dossier de jeu non sûr.")
+            key=str(root)
+            async with self.storage_mutex:
+                old=self.storage_cache.get(key)
+                if not force and old and time.monotonic()-old[0]<300:return old[1]
+                result=await asyncio.to_thread(storage.tree,root)
+                result["free"]=shutil.disk_usage(root).free
+                self.storage_cache[key]=(time.monotonic(),result)
+                return result
+        except Exception as ex:return {"error":str(ex)}
+
+    async def _update_worker(self,*args):
+        self._check()
+        proc=await asyncio.create_subprocess_exec("/usr/bin/python3",str(HERE/"core/updater.py"),*args,env=self.env,
+                  stdout=asyncio.subprocess.PIPE,stderr=asyncio.subprocess.PIPE,stdin=asyncio.subprocess.DEVNULL)
+        try:out,err=await asyncio.wait_for(proc.communicate(),100)
+        except asyncio.TimeoutError:
+            proc.kill();await proc.communicate();raise RuntimeError("Vérification GitHub trop longue. Réessaie.")
+        if proc.returncode:raise RuntimeError(err.decode(errors="replace")[-600:])
+        return json.loads(out)
+
+    async def check_update(self):
+        try:return await self._update_worker("check")
+        except Exception as ex:return {"error":str(ex)}
+
+    async def stage_update(self,version,rollback=False):
+        if not isinstance(version,str) or not isinstance(rollback,bool):return {"error":"Requête invalide."}
+        async with self.mutex:
+            locks=[]
+            try:
+                self._check()
+                if self.proc and self.proc.poll() is None:raise RuntimeError("Attends la fin de l’opération de mods.")
+                # A worker from a previous plugin instance may still own the lock.
+                for adapter in GAMES.values():
+                    p=self.home/adapter.data_dir/"lock"
+                    if p.exists():
+                        if p.resolve()!=p:raise RuntimeError("Verrou de jeu redirigé.")
+                        f=p.open("r");locks.append(f)
+                        try:fcntl.flock(f,fcntl.LOCK_EX|fcntl.LOCK_NB)
+                        except BlockingIOError:raise RuntimeError("Une opération de mods est en cours.")
+                return await self._update_worker("rollback" if rollback else "stage",version)
+            except Exception as ex:return {"error":str(ex)}
+            finally:
+                for f in locks:f.close()
 
     async def _edit(self,func,*args):
         async with self.mutex:

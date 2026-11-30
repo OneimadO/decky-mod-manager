@@ -2,7 +2,7 @@ import React, {useEffect,useRef,useState} from "react";
 import {ButtonItem,PanelSection,PanelSectionRow,ConfirmModal,showModal,staticClasses} from "@decky/ui";
 import {callable,definePlugin,toaster} from "@decky/api";
 
-import {Status,getStatus,startAction,title,colors} from "../common";
+import {Status,getStatus,startAction,title,colors,VERSION,formatBytes} from "../common";
 export function GTAIV({gameId,onBack}:{gameId:string;onBack:()=>void}){
   const [s,setS]=useState<Status|null>(null);
   const [starting,setStarting]=useState(false);
@@ -48,12 +48,19 @@ export function GTAIV({gameId,onBack}:{gameId:string;onBack:()=>void}){
   const labels:Record<string,string>={verified:"✓ Fichiers vérifiés",anomaly:"⚠ Anomalie de fichiers",legacy:"? Ancien installateur · empreintes absentes",stale:"↻ Vérification requise",config:"⚠ Configuration modifiée"};
   const mod=(key:string,label:string,desc:string,retired=false)=>{
     const rec=stage(key);
-    if(retired&&!rec)return null;
+    const stored=s?.storage?.mods[key];
+    if(retired&&!rec&&!stored?.download_bytes&&!stored?.archive_bytes)return null;
     const color=rec?.integrity==="verified"?colors.green:rec?.integrity==="anomaly"?colors.red:colors.yellow;
     return <React.Fragment>
       {rec&&<PanelSectionRow>{note(label+" · "+(labels[rec.integrity]||"À vérifier")+(rec.tested?" · Test en jeu confirmé":"")+"\n"+rec.verified+"/"+rec.files+" empreintes conformes"+(rec.missing?" · "+rec.missing+" absents":"")+(rec.changed?" · "+rec.changed+" modifiés":"")+(rec.config?" · "+rec.config+" réglages modifiés":"")+(rec.unknown?" · "+rec.unknown+" sans empreinte":""),color)}</PanelSectionRow>}
-      {button((rec?"Désactiver · ":"Activer · ")+label,(rec?"off:":"on:")+key,rec?rec.status:desc,rec?!ready:!permitted,!!rec,
+      {rec&&rec.disk_bytes!==undefined&&<PanelSectionRow>{note("Sur disque : "+formatBytes(rec.disk_bytes)+(rec.owned_bytes!==undefined&&rec.owned_bytes<rec.disk_bytes?" · dont "+formatBytes(rec.owned_bytes)+" propres à ce mod":""),colors.green)}</PanelSectionRow>}
+      {!!stored&&(stored.download_bytes>0||stored.archive_bytes>0||!stored.archives_complete)&&<PanelSectionRow>{note("Cache : "+formatBytes(stored.download_bytes)+" · archives : "+(stored.archives_complete?"":"≥ ")+formatBytes(stored.archive_bytes),colors.yellow)}</PanelSectionRow>}
+      {!rec&&!retired&&(!stored||!stored.archive_bytes)&&<PanelSectionRow>{note("Non installé · taille réelle connue après installation.")}</PanelSectionRow>}
+      {(!retired||rec)&&button((rec?"Désactiver · ":"Activer · ")+label,(rec?"off:":"on:")+key,rec?rec.status:desc,rec?!ready:!permitted,!!rec,
         rec?"Les fichiers suivis sont retirés et archivés. Relance le jeu après toute modification.":"Installe depuis la source publique, sans écraser d'autres mods. Ferme GTA IV.")}
+      {rec&&button("Désinstaller + libérer · "+label,"remove_mod:"+key,"Retire les fichiers propres au mod, ses archives et son téléchargement.",!ready,true,"Supprimer définitivement ce mod et ses copies de récupération ? Les fichiers partagés et les sauvegardes restent protégés.")}
+      {!rec&&!!stored?.archive_bytes&&button("Purger les archives · "+label,"purge_mod:"+key,"Supprime uniquement les copies de récupération de ce mod.",!ready,true,"Supprimer définitivement toutes les archives de récupération de ce mod ?")}
+      {!!stored?.download_bytes&&button("Supprimer téléchargement · "+label,"purge_download:"+key,"Conserve le mod installé et les copies de récupération.",!ready,true,"Supprimer le téléchargement géré par le plugin ? Il sera retéléchargé si nécessaire.")}
       {rec&&advanced&&button("Vérifier · "+label,"verify:"+key,"Empreintes SHA-256 de tous les fichiers, sans modifier le jeu.",!ready)}
       {rec&&advanced&&rec.integrity==="verified"&&!rec.tested&&button("Confirmer test · "+label,"confirm:"+key,"Seulement après avoir constaté le fonctionnement réel dans le jeu.",!ready,false,"As-tu réellement relancé GTA IV et observé ce mod en fonctionnement ? Quitte le jeu avant de confirmer.")}
       {rec&&advanced&&rec.details?.map((x,i)=><PanelSectionRow key={i}>{note(x,colors.yellow)}</PanelSectionRow>)}
@@ -63,10 +70,11 @@ export function GTAIV({gameId,onBack}:{gameId:string;onBack:()=>void}){
     <PanelSection>
       <PanelSectionRow><ButtonItem onClick={onBack}>← Bibliothèque de jeux</ButtonItem></PanelSectionRow>
       <PanelSectionRow><div style={{background:colors.surface,borderRadius:8,padding:12}}>
-        <div style={{fontSize:10,letterSpacing:1.5,color:colors.green,fontWeight:700}}>STEAM DECK LCD · SOLO · 0.3.1 BÊTA</div>
+        <div style={{fontSize:10,letterSpacing:1.5,color:colors.green,fontWeight:700}}>STEAM DECK LCD · SOLO · {VERSION}</div>
         <div style={{fontSize:19,fontWeight:700,margin:"6px 0"}}>Liberty City RP</div>
         {note(ready?("GTA IV "+s?.version+" · "+Object.keys(s?.stages||{}).length+" modules suivis"):(s?.error||"Recherche de GTA IV…"),ready?colors.green:colors.yellow)}
-        {s?.free!==undefined&&note("Espace libre interne : "+(s.free/1073741824).toFixed(1)+" Gio")}
+        {s?.free!==undefined&&note("Disque des téléchargements : "+formatBytes(s.free)+" libres")}
+        {s?.game_free!==undefined&&note("Disque du jeu : "+formatBytes(s.game_free)+" libres")}
         {note("Sources publiques · aucun Nexus · aucune nouvelle installation .NET")}
       </div></PanelSectionRow>
       {busy&&<PanelSectionRow>{note(s?.job?.action?"Opération : "+s.job.action+"… Ne lance pas le jeu.":"Vérification…",colors.yellow)}</PanelSectionRow>}
@@ -125,6 +133,11 @@ export function GTAIV({gameId,onBack}:{gameId:string;onBack:()=>void}){
       {advanced&&<PanelSectionRow>{note("Réglages LCD : résolution 1280×800, limite 30 FPS, textures élevées, ombres moyennes, distance de vue 25, détail 30, circulation 30. À ajuster après test.")}</PanelSectionRow>}
     </PanelSection>
     <PanelSection title="STOCKAGE / RETOUR D'ORIGINE">
+      {s?.storage&&<PanelSectionRow>{note("Téléchargements : "+(s.storage.downloads.complete?"":"≥ ")+formatBytes(s.storage.downloads.bytes)+" · archives : "+(s.storage.archives.complete?"":"≥ ")+formatBytes(s.storage.archives.bytes),colors.green)}</PanelSectionRow>}
+      {button("Supprimer les téléchargements","downloads_clean","Garde les mods installés, les sauvegardes et les shaders.",!ready,true,"Supprimer les téléchargements et fichiers temporaires du gestionnaire ? Les sources importées manuellement sont conservées.")}
+      {button("Purger les archives des mods","archives_clean","Copies de récupération reconnues uniquement. Mods actifs conservés.",!ready,true,"Supprimer définitivement les copies de récupération des mods ? Les fichiers inconnus et les sauvegardes restent conservés.")}
+      {button(s?.storage?.auto_clean_downloads?"✓ Auto-nettoyage téléchargements : activé":"Auto-nettoyage téléchargements : désactivé",s?.storage?.auto_clean_downloads?"auto_downloads_off":"auto_downloads_on","Après une installation réussie, efface le cache du mod concerné.",!ready,false,"Modifier le réglage ? Aucun téléchargement actuel ne sera supprimé immédiatement.")}
+
       {button("Estimer l'espace récupérable","measure","Mods, téléchargements, archives Proton et shaders GTA IV.",!ready)}
       {typeof s?.job?.estimate==="number"&&<PanelSectionRow>{note("Estimation : "+(s.job.estimate/1073741824).toFixed(2)+" Gio",colors.green)}</PanelSectionRow>}
       {button("Vider le cache","cache","Archives téléchargées + shaders GTA IV uniquement.",false,true,"Efface les téléchargements du pack et le cache shader de GTA IV. Les shaders pourront être retéléchargés ou recréés. Garde les mods actifs et les sauvegardes.")}

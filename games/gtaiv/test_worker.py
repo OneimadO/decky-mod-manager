@@ -93,12 +93,15 @@ with tempfile.TemporaryDirectory(prefix="decky-rp-test-") as td:
     w.cache(s,True)
     assert not downloads.exists() and not shader.exists() and other.exists()
     assert (game/"plugins/FusionFix.asi").exists()
-    # Clean restores original Proton and removes tracked files+archives.
+    # Clean restores original Proton and removes tracked files+archives, retaining unknown items.
+    unknown_archive=game/".deck-rp-recovery/my-manual-backup"
+    unknown_archive.mkdir(parents=True);(unknown_archive/"keep").write_bytes(b"personal")
     w.clean(s)
     assert exe.exists() and (game/"base.dat").read_bytes()==b"original"
     assert (game/"other-user-files/data").exists()
     assert (game/"plugins/generated.log").read_bytes()==b"log" and not (game/"update").exists()
-    assert not (game/".deck-rp-recovery").exists() and not w.archives(prefix)
+    assert not w.archive_folders(s) and not w.archives(prefix)
+    assert (unknown_archive/"keep").read_bytes()==b"personal"  # unknown recovery directories remain
     assert prefix.exists() and not (prefix/"extra-dotnet").exists()
     assert (profile/"SGTA400").read_bytes()==b"NEW ORIGINAL"*1000
     assert (profile/"SGTA401").read_bytes()==b"NEW PROGRESS"*1000
@@ -123,7 +126,7 @@ with tempfile.TemporaryDirectory(prefix="decky-rp-test-") as td:
     with mock.patch.object(w,"proton",return_value=["protontricks"]), mock.patch.object(w.subprocess,"run") as cmd:
         cmd.side_effect=[mock.Mock(),mock.Mock(),mock.Mock(stdout="Version    REG_SZ    win10"),mock.Mock(stdout="Microsoft Windows [Version 10.0.19043]")]
         w.repair_windows(s)
-        assert cmd.call_args_list[0].args[0]==["protontricks","-c","wine winecfg -v win10","12210"]
+        assert cmd.call_args_list[0].args[0]==["protontricks","12210","win10"]
         assert cmd.call_args_list[-1].args[0]==["protontricks","-c","wine cmd.exe /c ver","12210"]
         assert s["windows_repair"]["version"]=="10.0.19043" and s["windows_repair"]["overrides"]==1
         assert all("Other.exe" not in str(call) for call in cmd.call_args_list)
@@ -155,6 +158,32 @@ with tempfile.TemporaryDirectory(prefix="decky-rp-test-") as td:
         w.safe_launch(s);fix.assert_called_once_with(s)
     assert not s["stages"] and (game/"plugins/generated.log").is_file()
     assert (profile/"SGTA401").is_file() and (game/".deck-rp-recovery").is_dir()
+    # Per-module cleanup: remove only recognized cache/archives, keep user files and save.
+    downloads=e.DATA/"downloads";downloads.mkdir(exist_ok=True)
+    for p in w.download_files("textures"):p.write_bytes(b"cached"*100)
+    manual=downloads/"manual.zip";manual.write_bytes(b"unmanaged")
+    recovery=game/".deck-rp-recovery"
+    unknown=recovery/"my-own-backup";unknown.mkdir();(unknown/"personal.dat").write_bytes(b"keep")
+    assert w.storage_status(s)["mods"]["textures"]["download_bytes"]>0
+    assert w.storage_status(s)["mods"]["textures"]["archive_bytes"]>0
+    assert w.valid_action("remove_mod:textures") and not w.valid_action("purge_mod:../../")
+    w.run_action("purge_mod:textures",s)
+    assert not w.archive_folders(s,"textures") and w.archive_folders(s,"fusionfix")
+    w.run_action("purge_download:textures",s)
+    assert not any(p.exists() for p in w.download_files("textures"))
+    assert manual.is_file() and (unknown/"personal.dat").is_file()
+    w.run_action("auto_downloads_on",s);assert s["auto_clean_downloads"]
+    for p in w.download_files("fusionfix"):p.write_bytes(b"cache")
+    with mock.patch.object(e,"fusion",side_effect=lambda state:e.install(state,"fusionfix",{"plugins/FusionFix.asi":source})):
+        w.module(s,"fusionfix")
+    assert not any(p.exists() for p in w.download_files("fusionfix"))
+    assert w.status_stage(s,"fusionfix",s["stages"]["fusionfix"])["disk_bytes"]>0
+    w.run_action("remove_mod:fusionfix",s)
+    assert not (game/"plugins/FusionFix.asi").exists() and not w.archive_folders(s,"fusionfix")
+    assert (game/"plugins/generated.log").is_file() and (profile/"SGTA401").is_file()
+    w.run_action("downloads_clean",s);assert manual.is_file()
+    w.run_action("archives_clean",s);assert (unknown/"personal.dat").is_file()
+    print("PASS: per-mod bytes, archive/download cleanup, auto-clean, untracked files and saves preserved.")
     print("PASS: Windows repair command, success and failure recovery, independent repair.")
     print("PASS: integrity (changed, missing, legacy, confirmation), no .NET action, safe routes.")
     print("PASS: scenarios — detect, save import/retire, rollback, dependencies, cache, restore prefix, preserve personal data, symlink protections.")

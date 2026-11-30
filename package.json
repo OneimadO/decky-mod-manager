@@ -1,6 +1,6 @@
 {
   "name": "decky-mod-manager",
-  "version": "0.3.1",
+  "version": "0.4.0",
   "description": "SteamOS multi-game mod manager with local installation discovery",
   "type": "module",
   "license": "MIT",
@@ -18,5 +18,10 @@
     "typescript": "^5.9.0",
     "rollup": "^4.0.0",
     "tslib": "^2.8.0"
-  }
+  },
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/OneimadO/decky-mod-manager.git"
+  },
+  "homepage": "https://github.com/OneimadO/decky-mod-manager"
 }

@@ -22,6 +22,7 @@ class Game:
         op, sep, key = action.partition(":")
         if not sep: return False
         return ((op == "on" and key in self.mods) or
+                (op in ("purge_mod", "remove_mod", "purge_download") and key in self.mods+self.retired) or
                 (op in ("off", "verify", "confirm") and key in self.mods+self.retired))
 
 GAMES = {"gtaiv": Game(
@@ -30,5 +31,5 @@ GAMES = {"gtaiv": Game(
     ("fusionfix","unlocked","textures","cars","population","native","trainer","dayl","pedactions"),
     ("hook","overhaul","activities","survival"),
     ("base","prepare_proton","repair_windows","safe_launch","measure","clean","cache","clean_proton",
-     "save","save_remove","trainer","install_protontricks","verify"),
+     "save","save_remove","trainer","install_protontricks","verify","downloads_clean","archives_clean","auto_downloads_on","auto_downloads_off"),
     ("pop:0","pop:15","pop:25","pop:40"))}

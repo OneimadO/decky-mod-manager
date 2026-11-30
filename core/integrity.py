@@ -21,11 +21,19 @@ def assess(game, record, resolve, deep=False):
     counts={"missing":0,"changed":0,"config":0,"unknown":0,"stale":0,"verified":0}
     observations={}
     details=[]
+    disk_bytes=logical_bytes=owned_bytes=0
+    owned=set(record.get("files",[]));seen=set();seen_owned=set()
     for rel in paths:
         try:
             p=resolve(game,rel)
             if not p.is_file(): counts["missing"]+=1;details.append("Absent : "+rel);continue
-            sig=signature(p)
+            st=p.stat()
+            sig=[st.st_size,st.st_mtime_ns,st.st_ctime_ns,st.st_ino]
+            inode=(st.st_dev,st.st_ino)
+            if inode not in seen:
+                seen.add(inode);disk_bytes+=st.st_blocks*512;logical_bytes+=st.st_size
+            if rel in owned and inode not in seen_owned:
+                seen_owned.add(inode);owned_bytes+=st.st_blocks*512
             if not expected.get(rel):
                 counts["unknown"]+=1;continue
             old=cached.get(rel)
@@ -52,6 +60,7 @@ def assess(game, record, resolve, deep=False):
     elif counts["config"]: label="config"
     else: label="verified"
     return {**counts,"files":len(paths),"integrity":label,
+            "disk_bytes":disk_bytes,"logical_bytes":logical_bytes,"owned_bytes":owned_bytes,
             "tested":bool(record.get("user_confirmed")) and label=="verified",
             "checked":record.get("audit",{}).get("checked"),"details":details[:15],
             "observations":observations}

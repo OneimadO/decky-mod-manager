@@ -23,10 +23,136 @@ const definePlugin = (fn) => {
     };
 };
 
+var version = "0.4.0";
+var pkg = {
+	version: version};
+
+const VERSION = pkg.version;
 const getStatus = callable("get_status");
 const startAction = callable("start_action");
 const title = "Decky Mod Manager";
 const colors = { green: "#88d4b2", yellow: "#edc777", red: "#f39492", muted: "#9da9b8", surface: "#1e2938" };
+function formatBytes(n) { return n >= 1024 ** 3 ? (n / 1024 ** 3).toFixed(2) + " Gio" : n >= 1024 ** 2 ? (n / 1024 ** 2).toFixed(1) + " Mio" : n >= 1024 ? (n / 1024).toFixed(0) + " Kio" : n + " o"; }
+
+const check = callable("check_update");
+const stage = callable("stage_update");
+let info = { installed: VERSION };
+let checking = false;
+let timer;
+let notified = "";
+let generation = 0;
+const listeners = new Set();
+function refreshUI() { listeners.forEach(x => x()); }
+async function refresh(manual = false) {
+    if (checking)
+        return;
+    const gen = generation;
+    checking = true;
+    refreshUI();
+    try {
+        const value = await check();
+        if (gen !== generation)
+            return;
+        info = value;
+        if (info.available && info.latest && info.latest !== notified) {
+            notified = info.latest;
+            toaster.toast({ title, body: "Mise à jour " + info.latest + " disponible dans Decky Mod Manager." });
+        }
+    }
+    catch (e) {
+        if (gen === generation)
+            info = { installed: VERSION, error: String(e) };
+    }
+    finally {
+        if (gen === generation) {
+            checking = false;
+            refreshUI();
+        }
+    }
+}
+function startUpdates() {
+    generation++;
+    checking = false;
+    if (timer !== undefined)
+        clearInterval(timer);
+    void refresh();
+    timer = setInterval(() => void refresh(), 4 * 60 * 60 * 1000);
+    return () => { generation++; checking = false; if (timer !== undefined)
+        clearInterval(timer); timer = undefined; listeners.clear(); };
+}
+function useUpdates() {
+    const [, render] = SP_REACT.useState(0);
+    SP_REACT.useEffect(() => { const cb = () => render(x => x + 1); listeners.add(cb); cb(); return () => { listeners.delete(cb); }; }, []);
+    return { info, checking };
+}
+function nativeRouter() { return window.DeckyBackend; }
+async function nativeInstall(p, expected, rollback) {
+    if (p.error)
+        throw new Error(p.error);
+    if (p.name !== title || p.version !== expected || p.rollback !== rollback || !p.hash || !p.artifact ||
+        !/^[a-f0-9]{64}$/.test(p.hash) ||
+        !/^file:\/\/\/[^\0\r\n]+\/\.local\/share\/decky-mod-manager\/updates\/(update|backup)-\d+\.\d+\.\d+-[a-f0-9]{64}\.zip$/.test(p.artifact) ||
+        !p.artifact.endsWith("-" + p.hash + ".zip"))
+        throw new Error("Paquet local non valide.");
+    const router = nativeRouter();
+    if (typeof router?.call !== "function")
+        throw new Error("Installateur Decky indisponible. Mets Decky Loader à jour; le paquet vérifié est conservé.");
+    const r = await router.call("utilities/install_plugin", p.artifact, p.name, p.version, p.hash, rollback ? 3 : 2);
+    if (r === false || (r && typeof r === "object" && "success" in r && r.success === false))
+        throw new Error("Decky n'a pas accepté la demande.");
+}
+function UpdateIcon() {
+    const { info } = useUpdates();
+    return SP_REACT.createElement("span", { style: { fontWeight: 900, fontSize: 14, position: "relative" } },
+        "MOD",
+        info.available && SP_REACT.createElement("span", { style: { position: "absolute", right: -4, top: -4, width: 7, height: 7, borderRadius: "50%", background: colors.green } }));
+}
+function Updates() {
+    const { info, checking } = useUpdates();
+    const [busy, setBusy] = SP_REACT.useState(false);
+    const [message, setMessage] = SP_REACT.useState("");
+    const note = (v, c = colors.muted) => SP_REACT.createElement("div", { style: { fontSize: 12, color: c, whiteSpace: "pre-wrap", overflowWrap: "anywhere" } }, v);
+    const install = async (v, rollback) => {
+        setBusy(true);
+        setMessage("");
+        try {
+            if (typeof nativeRouter()?.call !== "function")
+                throw new Error("Mets Decky Loader à jour pour utiliser l'installation native.");
+            const p = await stage(v, rollback);
+            await nativeInstall(p, v, rollback);
+            setMessage("Confirme dans Decky. Après installation, ferme puis rouvre ce menu pour afficher la nouvelle version.");
+        }
+        catch (e) {
+            setMessage(String(e));
+        }
+        finally {
+            setBusy(false);
+        }
+    };
+    const ask = (v, rollback) => DFL.showModal(SP_REACT.createElement(DFL.ConfirmModal, { strTitle: rollback ? "Revenir à " + v : "Mettre à jour vers " + v, strDescription: "Ferme les jeux et termine toute op\u00E9ration de mods. Le paquet sera contr\u00F4l\u00E9, la version locale sauvegard\u00E9e, puis Decky te demandera de confirmer. Aucun fichier de jeu ni sauvegarde n'est modifi\u00E9 par cette mise \u00E0 jour.", onOK: () => void install(v, rollback) }));
+    return SP_REACT.createElement(DFL.PanelSection, { title: "MISES \u00C0 JOUR" },
+        SP_REACT.createElement(DFL.PanelSectionRow, null, note("Version installée : " + (info.installed || VERSION))),
+        checking && SP_REACT.createElement(DFL.PanelSectionRow, null, note("Vérification sur GitHub…")),
+        info.error && SP_REACT.createElement(DFL.PanelSectionRow, null, note(info.error, colors.yellow)),
+        !checking && !info.error && !info.available && SP_REACT.createElement(DFL.PanelSectionRow, null, note(info.unpublished ? "Première release GitHub en attente." : info.latest ? "✓ À jour (GitHub : " + info.latest + ")" : "Recherche en attente.", colors.green)),
+        info.available && SP_REACT.createElement(DFL.PanelSectionRow, null,
+            SP_REACT.createElement("div", { style: { background: colors.surface, borderRadius: 8, padding: 10 } },
+                SP_REACT.createElement("strong", { style: { color: colors.green } },
+                    "Nouvelle version ",
+                    info.latest),
+                note(info.size !== undefined ? formatBytes(info.size) + " à télécharger" : ""),
+                info.notes && note(info.notes))),
+        info.available && info.latest && SP_REACT.createElement(DFL.PanelSectionRow, null,
+            SP_REACT.createElement(DFL.ButtonItem, { layout: "below", description: "T\u00E9l\u00E9chargement v\u00E9rifi\u00E9 et installation via Decky.", disabled: busy || checking, onClick: () => ask(info.latest, false) }, busy ? "Préparation…" : "Installer la mise à jour")),
+        SP_REACT.createElement(DFL.PanelSectionRow, null,
+            SP_REACT.createElement(DFL.ButtonItem, { disabled: checking || busy, onClick: () => void refresh(true) }, "Rechercher une mise \u00E0 jour")),
+        info.rollback && SP_REACT.createElement(DFL.PanelSectionRow, null,
+            SP_REACT.createElement(DFL.ButtonItem, { disabled: busy || checking, layout: "below", description: "Copie locale de secours. Les fichiers des jeux sont conserv\u00E9s.", onClick: () => ask(info.rollback, true) },
+                "Revenir \u00E0 ",
+                info.rollback)),
+        message && SP_REACT.createElement(DFL.PanelSectionRow, null, note(message, colors.yellow)),
+        SP_REACT.createElement(DFL.PanelSectionRow, null, note("Source : OneimadO/decky-mod-manager · vérification au chargement et toutes les 4 h. Aucun téléchargement de mise à jour sans ton accord.")));
+}
 
 function GTAIV({ gameId, onBack }) {
     const [s, setS] = SP_REACT.useState(null);
@@ -92,12 +218,19 @@ function GTAIV({ gameId, onBack }) {
     const labels = { verified: "✓ Fichiers vérifiés", anomaly: "⚠ Anomalie de fichiers", legacy: "? Ancien installateur · empreintes absentes", stale: "↻ Vérification requise", config: "⚠ Configuration modifiée" };
     const mod = (key, label, desc, retired = false) => {
         const rec = stage(key);
-        if (retired && !rec)
+        const stored = s?.storage?.mods[key];
+        if (retired && !rec && !stored?.download_bytes && !stored?.archive_bytes)
             return null;
         const color = rec?.integrity === "verified" ? colors.green : rec?.integrity === "anomaly" ? colors.red : colors.yellow;
         return SP_REACT.createElement(SP_REACT.Fragment, null,
             rec && SP_REACT.createElement(DFL.PanelSectionRow, null, note(label + " · " + (labels[rec.integrity] || "À vérifier") + (rec.tested ? " · Test en jeu confirmé" : "") + "\n" + rec.verified + "/" + rec.files + " empreintes conformes" + (rec.missing ? " · " + rec.missing + " absents" : "") + (rec.changed ? " · " + rec.changed + " modifiés" : "") + (rec.config ? " · " + rec.config + " réglages modifiés" : "") + (rec.unknown ? " · " + rec.unknown + " sans empreinte" : ""), color)),
-            button((rec ? "Désactiver · " : "Activer · ") + label, (rec ? "off:" : "on:") + key, rec ? rec.status : desc, rec ? !ready : !permitted, !!rec, rec ? "Les fichiers suivis sont retirés et archivés. Relance le jeu après toute modification." : "Installe depuis la source publique, sans écraser d'autres mods. Ferme GTA IV."),
+            rec && rec.disk_bytes !== undefined && SP_REACT.createElement(DFL.PanelSectionRow, null, note("Sur disque : " + formatBytes(rec.disk_bytes) + (rec.owned_bytes !== undefined && rec.owned_bytes < rec.disk_bytes ? " · dont " + formatBytes(rec.owned_bytes) + " propres à ce mod" : ""), colors.green)),
+            !!stored && (stored.download_bytes > 0 || stored.archive_bytes > 0 || !stored.archives_complete) && SP_REACT.createElement(DFL.PanelSectionRow, null, note("Cache : " + formatBytes(stored.download_bytes) + " · archives : " + (stored.archives_complete ? "" : "≥ ") + formatBytes(stored.archive_bytes), colors.yellow)),
+            !rec && !retired && (!stored || !stored.archive_bytes) && SP_REACT.createElement(DFL.PanelSectionRow, null, note("Non installé · taille réelle connue après installation.")),
+            (!retired || rec) && button((rec ? "Désactiver · " : "Activer · ") + label, (rec ? "off:" : "on:") + key, rec ? rec.status : desc, rec ? !ready : !permitted, !!rec, rec ? "Les fichiers suivis sont retirés et archivés. Relance le jeu après toute modification." : "Installe depuis la source publique, sans écraser d'autres mods. Ferme GTA IV."),
+            rec && button("Désinstaller + libérer · " + label, "remove_mod:" + key, "Retire les fichiers propres au mod, ses archives et son téléchargement.", !ready, true, "Supprimer définitivement ce mod et ses copies de récupération ? Les fichiers partagés et les sauvegardes restent protégés."),
+            !rec && !!stored?.archive_bytes && button("Purger les archives · " + label, "purge_mod:" + key, "Supprime uniquement les copies de récupération de ce mod.", !ready, true, "Supprimer définitivement toutes les archives de récupération de ce mod ?"),
+            !!stored?.download_bytes && button("Supprimer téléchargement · " + label, "purge_download:" + key, "Conserve le mod installé et les copies de récupération.", !ready, true, "Supprimer le téléchargement géré par le plugin ? Il sera retéléchargé si nécessaire."),
             rec && advanced && button("Vérifier · " + label, "verify:" + key, "Empreintes SHA-256 de tous les fichiers, sans modifier le jeu.", !ready),
             rec && advanced && rec.integrity === "verified" && !rec.tested && button("Confirmer test · " + label, "confirm:" + key, "Seulement après avoir constaté le fonctionnement réel dans le jeu.", !ready, false, "As-tu réellement relancé GTA IV et observé ce mod en fonctionnement ? Quitte le jeu avant de confirmer."),
             rec && advanced && rec.details?.map((x, i) => SP_REACT.createElement(DFL.PanelSectionRow, { key: i }, note(x, colors.yellow))));
@@ -108,10 +241,13 @@ function GTAIV({ gameId, onBack }) {
                 SP_REACT.createElement(DFL.ButtonItem, { onClick: onBack }, "\u2190 Biblioth\u00E8que de jeux")),
             SP_REACT.createElement(DFL.PanelSectionRow, null,
                 SP_REACT.createElement("div", { style: { background: colors.surface, borderRadius: 8, padding: 12 } },
-                    SP_REACT.createElement("div", { style: { fontSize: 10, letterSpacing: 1.5, color: colors.green, fontWeight: 700 } }, "STEAM DECK LCD \u00B7 SOLO \u00B7 0.3.1 B\u00CATA"),
+                    SP_REACT.createElement("div", { style: { fontSize: 10, letterSpacing: 1.5, color: colors.green, fontWeight: 700 } },
+                        "STEAM DECK LCD \u00B7 SOLO \u00B7 ",
+                        VERSION),
                     SP_REACT.createElement("div", { style: { fontSize: 19, fontWeight: 700, margin: "6px 0" } }, "Liberty City RP"),
                     note(ready ? ("GTA IV " + s?.version + " · " + Object.keys(s?.stages || {}).length + " modules suivis") : (s?.error || "Recherche de GTA IV…"), ready ? colors.green : colors.yellow),
-                    s?.free !== undefined && note("Espace libre interne : " + (s.free / 1073741824).toFixed(1) + " Gio"),
+                    s?.free !== undefined && note("Disque des téléchargements : " + formatBytes(s.free) + " libres"),
+                    s?.game_free !== undefined && note("Disque du jeu : " + formatBytes(s.game_free) + " libres"),
                     note("Sources publiques · aucun Nexus · aucune nouvelle installation .NET"))),
             busy && SP_REACT.createElement(DFL.PanelSectionRow, null, note(s?.job?.action ? "Opération : " + s.job.action + "… Ne lance pas le jeu." : "Vérification…", colors.yellow)),
             s?.job && !s.job.running && s.job.message && SP_REACT.createElement(DFL.PanelSectionRow, null, note(s.job.message, s.job.ok ? colors.green : colors.red)),
@@ -163,6 +299,10 @@ function GTAIV({ gameId, onBack }) {
             advanced && mod("native", "Hook natif", "Pour trainer sans .NET"),
             advanced && SP_REACT.createElement(DFL.PanelSectionRow, null, note("Réglages LCD : résolution 1280×800, limite 30 FPS, textures élevées, ombres moyennes, distance de vue 25, détail 30, circulation 30. À ajuster après test."))),
         SP_REACT.createElement(DFL.PanelSection, { title: "STOCKAGE / RETOUR D'ORIGINE" },
+            s?.storage && SP_REACT.createElement(DFL.PanelSectionRow, null, note("Téléchargements : " + (s.storage.downloads.complete ? "" : "≥ ") + formatBytes(s.storage.downloads.bytes) + " · archives : " + (s.storage.archives.complete ? "" : "≥ ") + formatBytes(s.storage.archives.bytes), colors.green)),
+            button("Supprimer les téléchargements", "downloads_clean", "Garde les mods installés, les sauvegardes et les shaders.", !ready, true, "Supprimer les téléchargements et fichiers temporaires du gestionnaire ? Les sources importées manuellement sont conservées."),
+            button("Purger les archives des mods", "archives_clean", "Copies de récupération reconnues uniquement. Mods actifs conservés.", !ready, true, "Supprimer définitivement les copies de récupération des mods ? Les fichiers inconnus et les sauvegardes restent conservés."),
+            button(s?.storage?.auto_clean_downloads ? "✓ Auto-nettoyage téléchargements : activé" : "Auto-nettoyage téléchargements : désactivé", s?.storage?.auto_clean_downloads ? "auto_downloads_off" : "auto_downloads_on", "Après une installation réussie, efface le cache du mod concerné.", !ready, false, "Modifier le réglage ? Aucun téléchargement actuel ne sera supprimé immédiatement."),
             button("Estimer l'espace récupérable", "measure", "Mods, téléchargements, archives Proton et shaders GTA IV.", !ready),
             typeof s?.job?.estimate === "number" && SP_REACT.createElement(DFL.PanelSectionRow, null, note("Estimation : " + (s.job.estimate / 1073741824).toFixed(2) + " Gio", colors.green)),
             button("Vider le cache", "cache", "Archives téléchargées + shaders GTA IV uniquement.", false, true, "Efface les téléchargements du pack et le cache shader de GTA IV. Les shaders pourront être retéléchargés ou recréés. Garde les mods actifs et les sauvegardes."),
@@ -175,6 +315,7 @@ function GTAIV({ gameId, onBack }) {
                 SP_REACT.createElement("div", { style: { whiteSpace: "pre-wrap", overflowWrap: "anywhere", fontSize: 11, background: "#111820", padding: 8, color: "#d4dce8" } }, s?.log || "Journal vide."))));
 }
 
+const measureGame = callable("measure_game");
 const getGames = callable("get_games");
 const enable = callable("enable_game");
 const addManual = callable("add_manual");
@@ -183,6 +324,9 @@ const forget = callable("forget_manual");
 const filters = [{ key: "supported", label: "Compatibles" }, { key: "all", label: "Tous" }, { key: "steam", label: "Steam" }, { key: "nonsteam", label: "Non-Steam" }, { key: "enabled", label: "Activés" }];
 function Content() {
     const [games, setGames] = SP_REACT.useState([]);
+    const [sizes, setSizes] = SP_REACT.useState({});
+    const [measuring, setMeasuring] = SP_REACT.useState(false);
+    const [storageEpoch, setStorageEpoch] = SP_REACT.useState(0);
     const [selected, setSelected] = SP_REACT.useState("");
     const [catalog, setCatalog] = SP_REACT.useState("");
     const [err, setErr] = SP_REACT.useState("");
@@ -205,6 +349,8 @@ function Content() {
                 setGames(r.games || []);
                 setWarnings(r.warnings || []);
                 setErr(r.error || "");
+                setSizes({});
+                setStorageEpoch(n => n + 1);
             }
         }
         catch (e) {
@@ -239,6 +385,50 @@ function Content() {
     };
     const g = games.find(x => x.id === selected);
     const active = games.find(x => x.id === catalog);
+    const allVisible = games.filter(x => (filter === "all" || filter === "steam" && x.steam || filter === "nonsteam" && !x.steam || filter === "supported" && x.supported || filter === "enabled" && x.enabled) && (!query || x.name.toLowerCase().includes(query.toLowerCase())));
+    const pageIndex = Math.min(page, Math.max(0, Math.ceil(allVisible.length / 16) - 1));
+    const visibleIds = allVisible.slice(pageIndex * 16, (pageIndex + 1) * 16).filter(x => x.path).map(x => x.id).join(",");
+    SP_REACT.useEffect(() => {
+        let stop = false;
+        if (catalog)
+            return;
+        const ids = selected ? [selected] : visibleIds.split(",").filter(Boolean);
+        void (async () => { for (const id of ids) {
+            if (stop)
+                return;
+            try {
+                const r = await measureGame(id, false);
+                if (!stop && alive.current)
+                    setSizes(old => ({ ...old, [id]: r }));
+            }
+            catch { }
+        } })();
+        return () => { stop = true; };
+    }, [visibleIds, selected, catalog, storageEpoch]);
+    const sizeText = (x) => {
+        const m = sizes[x.id];
+        if (m && !m.error)
+            return (m.complete ? "" : "≥ ") + formatBytes(m.bytes) + " sur disque" + (m.complete ? "" : " (partiel)");
+        if (x.declared_bytes !== undefined)
+            return formatBytes(x.declared_bytes) + " · estimation Steam";
+        return x.path ? "Taille à mesurer" : "Taille inconnue";
+    };
+    const measureSelected = async (id) => {
+        setMeasuring(true);
+        try {
+            const r = await measureGame(id, true);
+            if (alive.current)
+                setSizes(old => ({ ...old, [id]: r }));
+        }
+        catch (e) {
+            if (alive.current)
+                setErr(String(e));
+        }
+        finally {
+            if (alive.current)
+                setMeasuring(false);
+        }
+    };
     if (active?.adapter === "gtaiv" && active.enabled)
         return SP_REACT.createElement(GTAIV, { gameId: active.id, onBack: () => { setCatalog(""); void load(); } });
     const status = (x) => x.enabled ? "✓ Gestion activée" : x.can_enable ? "✓ Pris en charge" : x.supported ? "⚠ À configurer" : "Non pris en charge";
@@ -262,11 +452,16 @@ function Content() {
                         note(g.provider),
                         note(status(g), g.can_enable ? colors.green : g.supported ? colors.yellow : colors.muted),
                         note("Installation : " + (g.path || "Non résolue")),
+                        note(sizeText(g), colors.green),
+                        sizes[g.id]?.free !== undefined && note(formatBytes(sizes[g.id].free) + " libres sur ce disque"),
+                        note("Taille du dossier installé, mods/archives présents inclus ; préfixe Proton et shaders externes non inclus."),
                         g.path_kind && note("Source du chemin : " + g.path_kind),
                         g.executable && note("Exécutable : " + g.executable),
                         g.hint && note(g.hint, colors.yellow),
                         !g.supported && note("Aucun catalogue compatible pour cette édition. Aucun mod ne sera installé automatiquement."))),
                 err && SP_REACT.createElement(DFL.PanelSectionRow, null, note(err, colors.red)),
+                g.path && SP_REACT.createElement(DFL.PanelSectionRow, null,
+                    SP_REACT.createElement(DFL.ButtonItem, { disabled: measuring, onClick: () => void measureSelected(g.id) }, measuring ? "Mesure…" : "Actualiser la taille sur disque")),
                 g.can_enable && !g.enabled && SP_REACT.createElement(DFL.PanelSectionRow, null,
                     SP_REACT.createElement(DFL.ButtonItem, { disabled: busy, layout: "below", description: "Ajoute le jeu \u00E0 Mes jeux activ\u00E9s. Ne modifie aucun fichier de jeu.", onClick: () => void mutate(() => enable(g.id, true)) }, "Activer la gestion des mods")),
                 g.enabled && SP_REACT.createElement(SP_REACT.Fragment, null,
@@ -284,11 +479,12 @@ function Content() {
     const p = Math.min(page, Math.max(0, Math.ceil(visible.length / limit) - 1));
     const cycleFilter = () => { const i = filters.findIndex(x => x.key === filter); setFilter(filters[(i + 1) % filters.length].key); setPage(0); };
     return SP_REACT.createElement("div", null,
+        SP_REACT.createElement(Updates, null),
         SP_REACT.createElement(DFL.PanelSection, { title: "BIBLIOTH\u00C8QUE LOCALE" },
             SP_REACT.createElement(DFL.PanelSectionRow, null,
                 SP_REACT.createElement("div", { style: { background: colors.surface, borderRadius: 8, padding: 12 } },
                     SP_REACT.createElement("strong", null, "Decky Mod Manager"),
-                    note("v0.3.1 bêta · " + games.length + " installations détectées"),
+                    note("v" + VERSION + " · " + games.length + " installations détectées"),
                     note(games.filter(x => x.steam).length + " Steam · " + games.filter(x => !x.steam).length + " non-Steam"),
                     note(games.filter(x => x.supported).length + " prises en charge · " + games.filter(x => x.enabled).length + " activées", colors.green))),
             err && SP_REACT.createElement(DFL.PanelSectionRow, null, note(err, colors.red)),
@@ -308,7 +504,8 @@ function Content() {
                         SP_REACT.createElement("div", null,
                             x.provider,
                             " \u00B7 ",
-                            x.path ? "Dossier détecté" : "Dossier à associer")), onClick: () => { setSelected(x.id); setErr(""); setEditing(""); } },
+                            x.path ? "Dossier détecté" : "Dossier à associer"),
+                        SP_REACT.createElement("div", null, sizeText(x))), onClick: () => { setSelected(x.id); setErr(""); setEditing(""); } },
                     x.name,
                     " \u2192"))),
             visible.length > limit && SP_REACT.createElement(DFL.PanelSectionRow, null,
@@ -325,7 +522,7 @@ function Content() {
                 SP_REACT.createElement(DFL.ButtonItem, { disabled: busy, onClick: () => { setEditing("new"); setPath(""); setName(""); } }, "Ajouter manuellement")),
             SP_REACT.createElement(DFL.PanelSectionRow, null, note("Les jeux non pris en charge sont affichés, pas modifiés. Notre catalogue de mods local ne s’abonne pas au Steam Workshop."))));
 }
-var index = definePlugin(() => ({ name: title, title: SP_REACT.createElement("div", { className: DFL.staticClasses.Title }, "Decky Mod Manager"), content: SP_REACT.createElement(Content, null), icon: SP_REACT.createElement("span", { style: { fontWeight: 900, fontSize: 14 } }, "MOD"), onDismount() { } }));
+var index = definePlugin(() => { const stop = startUpdates(); return { name: title, title: SP_REACT.createElement("div", { className: DFL.staticClasses.Title }, "Decky Mod Manager"), content: SP_REACT.createElement(Content, null), icon: SP_REACT.createElement(UpdateIcon, null), onDismount() { stop(); } }; });
 
 export { index as default };
 //# sourceMappingURL=index.js.map

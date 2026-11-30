@@ -1,8 +1,14 @@
-# Decky Mod Manager · v0.3.1 bêta
+# Decky Mod Manager · v0.4.0
 
 Gestionnaire de mods multi-jeux pour SteamOS / Decky Loader, en français, avec GTA IV Complete Edition Steam (12210, 1.2.0.59) comme premier adaptateur. Aucun Nexus, aucun abonnement, aucune distribution de jeu ni de mods tiers.
 
 ## Installer sur le Steam Deck
+
+**Mises à jour** : à partir de v0.4.0, le panneau Mises à jour consulte la dernière [release GitHub](https://github.com/OneimadO/decky-mod-manager/releases/latest) au chargement puis toutes les quatre heures. Une notification et un point vert signalent une nouvelle version. Le bouton télécharge le ZIP, compare le SHA-256 publié par GitHub, contrôle le manifeste, l'identité, les privilèges et les chemins du ZIP, puis crée une copie installable de la version actuelle. Decky Loader affiche sa demande de confirmation native. Aucun mod n'est appliqué ni supprimé par la mise à jour du gestionnaire. Si le routeur interne Decky n'est pas disponible, mettre Decky Loader à jour; une installation native manuelle reste possible. Après mise à jour fermer/réouvrir le panneau si l'ancien affichage est resté chargé.
+
+Le retour de version propose une copie locale contrôlée dans `~/.local/share/decky-mod-manager/updates`; si le plugin ne démarre plus, sélectionner le fichier `backup-...zip` dans l'installateur natif Decky. Ne supprime pas les données de jeu. Le SHA-256 atteste l'intégrité du téléchargement, pas une signature indépendante du compte GitHub : ne pas utiliser une release compromise. Cette intégration s'appuie sur une route non documentée de Decky Loader 3.3.x, à vérifier sur console; aucun contournement de privilèges.
+
+
 
 1. Attendre la fin de toute opération de l'ancien plugin; fermer GTA IV et Rockstar.
 2. Si Decky Mod Manager v0.2 est déjà installé, mettre simplement à jour le plugin par ZIP. Si tu as toujours l’ancien plugin GTA IV – Liberty City RP, désinstalle **uniquement** ce plugin (pas son bouton Nettoyage). Le journal et les fichiers installés restent en place. Ne pas utiliser l’ancien installateur bureau en parallèle.
@@ -51,6 +57,13 @@ Liens directs publics dans games/gtaiv/engine.py. Trainer : https://gtaforums.co
 - SHA-256 protège contre les différences de fichiers par rapport à la source téléchargée, pas contre une source tierce elle-même malveillante. Aucun mod ou binaire n'est redistribué dans ce ZIP.
 - Les fichiers d'origine ou différents sont refusés. Un retrait enlève seulement les fichiers suivis (partagés conservés) et les archive sous .deck-rp-recovery. Le nettoyage complet efface les archives, caches du pack, shaders du seul GTA IV et dossiers de mods créés par le pack seulement s'ils sont vides. Les fichiers non suivis sont préservés. Les sauvegardes personnelles ne sont pas effacées. Les copies du préfixe sont retirées après sauvegarde des parties; sans snapshot valide, le préfixe actif est conservé. Le bouton Retirer la partie importée retire seulement une copie importée inchangée.
 
+## Stockage et nettoyage
+
+- Taille déclarée Steam immédiate lorsque disponible, puis mesure en lecture seule des fichiers réels du dossier installé (sur disque, avec déduplication des liens physiques internes; mesure partielle indiquée par ≥). Non-Steam : mesure automatique de la page visible si dossier reconnu, ou bouton de mesure dans la fiche. Préfixes Proton et shaders externes ne sont pas inclus dans la taille de dossier.
+- Chaque mod installé présente les octets alloués à ses fichiers, et distingue les fichiers propres et partagés, les téléchargements et les archives de récupération. Un téléchargement partagé peut apparaître dans deux fiches ; le total de dossier cache n'est pas leur somme. La taille d'un mod non téléchargé est inconnue et n'est pas inventée.
+- Désactiver garde une copie locale; **Désinstaller + libérer** retire le mod et ses archives reconnues et son cache. La suppression exige confirmation. Les fichiers de jeu et sauvegardes ne sont pas ciblés. **Supprimer les téléchargements** conserve les mods, les shaders et les sources manuelles; **Purger les archives** conserve les mods actifs et les dossiers non reconnus. L'option auto-nettoyage (off par défaut) efface le téléchargement du mod après installation réussie uniquement.
+- L'espace annoncé est une estimation (liens physiques, reprise de fichiers compressés, montages et espace réellement libéré peuvent différer). Les tailles sont recalculées à la demande ou mises en cache cinq minutes pour limiter les accès disque.
+
 ## Réglages LCD
 
 1280×800 si disponible, objectif 30 FPS, ombres moyennes/basses, textures élevées si stables, distance de vue 25, détails 30, circulation 30. 30 FPS à 60 Hz, un seul limiteur. Ni ENB ni ReShade par défaut. Test en conduite et dans les zones peuplées. Pas de garantie de performances ni de compatibilité complète.
@@ -67,6 +80,6 @@ Liens directs publics dans games/gtaiv/engine.py. Trainer : https://gtaforums.co
 
 ## Développement / historique
 
-Node.js 22, Python 3.9+, npm. `npm ci && npm run build`; `npx tsc --noEmit`; `python3 games/gtaiv/test_worker.py`; `python3 -m unittest core.test_library -v`. Workflow GitHub Actions inclus. Le ZIP contient le frontend compilé et les sources. Si le dépôt n'est pas encore synchronisé, `source-history.bundle` contient l'historique Git local et le tag bêta; récupérer le dépôt avec `git clone source-history.bundle decky-mod-manager` après extraction.
+Node.js 22, Python 3.9+, npm. `npm ci && npm run build`; `npx tsc --noEmit`; `python3 games/gtaiv/test_worker.py`; `python3 -m unittest core.test_library -v`. Le workflow teste les commits, construit le runtime et publie automatiquement une release sur main si la version est nouvelle. Pour publier un ajout : incrémenter package.json et package-lock.json (npm version X.Y.Z --no-git-tag-version), compléter CHANGELOG.md, tester, commit/push main. Ne jamais écraser une release existante. `python3 scripts/package_release.py` construit le ZIP installable localement.
 
 Validation : compilation et tests synthétiques réussis (détection Steam, chemins, import/retour de sauvegarde, rétablissement Windows 10, contrôle des fichiers, refus .NET et actions non reconnues, cache et restauration). Pas d'essai sur un Steam Deck physique, pas de validation des archives tierces réelles pour les deux options nouvelles. En cas de problème, ouvrir le journal du module.
