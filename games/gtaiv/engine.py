@@ -451,17 +451,8 @@ def choose(title, paths):
     return paths[n-1]
 
 def steam_libraries():
-    roots = [HOME/".local/share/Steam", HOME/".steam/steam", HOME/".steam/Steam"]
-    roots += list(Path("/run/media/deck").glob("*")) + list(Path("/run/media/deck").glob("*/SteamLibrary"))
-    libs = []
-    for r in roots:
-        if (r/"steamapps").is_dir(): libs.append(r.resolve())
-        v = r/"steamapps/libraryfolders.vdf"
-        if v.is_file():
-            for m in re.finditer(r'"path"\s*"([^"]+)"',v.read_text(errors="replace")):
-                p = Path(m.group(1).replace("\\\\","\\"))
-                if (p/"steamapps").is_dir(): libs.append(p.resolve())
-    return list(dict.fromkeys(libs))
+    from core.library import steam_libraries as discover_libraries
+    return discover_libraries(HOME)
 
 def detect():
     libs = steam_libraries()

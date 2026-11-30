@@ -1,18 +1,31 @@
-# Decky Mod Manager · v0.2.0 bêta
+# Decky Mod Manager · v0.3.0 bêta
 
 Gestionnaire de mods multi-jeux pour SteamOS / Decky Loader, en français, avec GTA IV Complete Edition Steam (12210, 1.2.0.59) comme premier adaptateur. Aucun Nexus, aucun abonnement, aucune distribution de jeu ni de mods tiers.
 
 ## Installer sur le Steam Deck
 
 1. Attendre la fin de toute opération de l'ancien plugin; fermer GTA IV et Rockstar.
-2. Dans Decky > Paramètres > Plugins, désinstaller **uniquement** l'ancien plugin GTA IV – Liberty City RP (pas son bouton Nettoyage). Le journal et les fichiers installés restent en place. Ne pas utiliser l'ancien installateur bureau en parallèle.
+2. Si Decky Mod Manager v0.2 est déjà installé, mettre simplement à jour le plugin par ZIP. Si tu as toujours l’ancien plugin GTA IV – Liberty City RP, désinstalle **uniquement** ce plugin (pas son bouton Nettoyage). Le journal et les fichiers installés restent en place. Ne pas utiliser l’ancien installateur bureau en parallèle.
 3. Télécharger le ZIP de Decky Mod Manager, sans le décompresser, dans Téléchargements.
 4. Mode Gaming > bouton … > Decky > roue dentée > Général > Mode développeur. Dans Développeur > Install Plugin from ZIP File, sélectionner le ZIP. Redémarrer Steam/Deck si le plugin n'apparaît pas.
-5. Ouvrir Decky Mod Manager > Grand Theft Auto IV. Le plugin relit ~/.local/share/gtaiv-deck-rp/etat.json et la bibliothèque Steam, y compris sur carte SD. Si aucun préfixe, installer et lancer GTA IV une fois, connecter Rockstar, puis quitter.
+5. Ouvrir Decky Mod Manager > Grand Theft Auto IV > Activer la gestion des mods > Ouvrir le catalogue de mods. Le plugin relit ~/.local/share/gtaiv-deck-rp/etat.json et la bibliothèque Steam, y compris sur carte SD. Si aucun préfixe, installer et lancer GTA IV une fois, connecter Rockstar, puis quitter.
 6. Installer Protontricks si nécessaire. Si erreur XP/Vista, **Réparer Windows / Proton**. Le pack principal prépare d3dx9_43 et Windows 10, puis les modules. Ne pas relancer le jeu pendant une installation.
 7. Si nécessaire, ajouter une seule fois dans Steam > Propriétés du jeu > Général > Options de lancement :
    `WINEDLLOVERRIDES="dinput8=n,b" %command%`
 8. Après installation, relancer le jeu; les mods ne sont pas injectés à chaud. Vérifier visuellement chaque mod, quitter, et utiliser Détails / confirmer les tests en jeu.
+
+## Bibliothèque de jeux (v0.3)
+
+- **Steam** : lecture des manifestes ACF et libraryfolders.vdf (stockage interne et bibliothèques externes montées). Les configurations Flatpak Steam courantes sont également parcourues. Certaines applications et outils Steam peuvent apparaître, car un manifeste local n'identifie pas toujours le type du contenu.
+- **Non-Steam** : lecture seule des raccourcis binaires Steam, de Legendary et Heroic (Epic/GOG et manifestes Amazon compatibles), de la base SQLite Lutris (mode lecture seule). Les dossiers `~/Games`, `~/games` et `Games` des cartes/disques montés sont aussi parcourus avec limites strictes pour détecter des exécutables autonomes. Un dossier candidat n'est pas une preuve d'installation complète ; les raccourcis de lanceurs sans dossier fiable ne sont pas devinés.
+- **Fiche du jeu** : nom, plateforme, chemin détecté, provenance du chemin, exécutable si disponible, support / configuration / non-support, activation. Les jeux avec chemins indéterminés peuvent être associés manuellement. Les fiches ajoutées manuellement ne modifient jamais le jeu. Aucun autre catalogue de mods n’est activable tant qu’un adaptateur correspondant à l’édition n’a pas été développé.
+- **Recherche et filtres** : tous, Steam, non-Steam, compatibles, activés ; 16 installations par page. Le catalogue GTA IV est accessible via la fiche après activation de gestion.
+- Activer la gestion n'installe rien et ne lance pas le jeu. Désactiver la gestion masque le catalogue sans retirer les mods. Il faut retirer les mods depuis leur catalogue pour les désinstaller.
+- Le moteur GTA IV reste limité à la version Steam 12210 / 1.2.0.59. Les versions non-Steam détectées peuvent être affichées mais ne sont pas activables. Un doublon réel d'installation bloque les écritures jusqu'à résolution. Les commandes valident à nouveau le chemin et le journal sélectionnés.
+- Jeux installés hors des chemins connus : Ajouter manuellement, saisir un titre et le chemin. La bibliothèque ne scrute pas tout le disque ni les comptes en ligne. Les préférences sont dans `~/.local/share/decky-mod-manager/library.json`, séparées du journal historique GTA IV.
+- L'expérience est inspirée de la simplicité du Workshop ; aucune intégration réelle d'abonnement au Steam Workshop n'est implémentée.
+
+Sources des conventions de métadonnées : [Heroic Troubleshooting](https://github.com/Heroic-Games-Launcher/HeroicGamesLauncher/wiki/Troubleshooting), [Legendary](https://github.com/legendary-gl/legendary), [Lutris](https://github.com/lutris/lutris), [Decky SteamClient](https://github.com/SteamDeckHomebrew/decky-frontend-lib/blob/main/src/globals/steam-client/App.ts).
 
 ## Catalogue GTA IV
 
@@ -47,12 +60,13 @@ Liens directs publics dans games/gtaiv/engine.py. Trainer : https://gtaforums.co
 - `main.py` : interface Decky (RPC et lancement de workers non-root).
 - `games/registry.py` : catalogue statique avec identifiant, plateforme, chemin de données, adaptateur et actions autorisées.
 - `core/integrity.py` : contrôle commun d'intégrité.
+- `core/library.py` : détection locale, préférences, chemins et activation; `core/test_library.py` : tests du catalogue.
 - `games/gtaiv/` : détection du jeu, Proton, catalogue, gestion réversible, sauvegardes, cache et tests.
 - `src/index.tsx` : accueil multi-jeux; `src/common.ts` : types/RPC; `src/games/gtaiv.tsx` : écran GTA IV.
 - Pour ajouter un autre jeu Steam ou non-Steam : enregistrer un identifiant fixe, écrire l'adaptateur de détection/version/installation/rollback et les tests, puis ajouter sa vue. Le catalogue n'autorise ni commandes arbitraires ni chemins fournis par le frontend. Aucun autre jeu n'est pris en charge pour l'instant.
 
 ## Développement / historique
 
-Node.js 22, Python 3.9+, npm. `npm ci && npm run build`; `npx tsc --noEmit`; `python3 games/gtaiv/test_worker.py`. Workflow GitHub Actions inclus. Le ZIP contient le frontend compilé et les sources. Si le dépôt n'est pas encore synchronisé, `source-history.bundle` contient l'historique Git local et le tag bêta; récupérer le dépôt avec `git clone source-history.bundle decky-mod-manager` après extraction.
+Node.js 22, Python 3.9+, npm. `npm ci && npm run build`; `npx tsc --noEmit`; `python3 games/gtaiv/test_worker.py`; `python3 -m unittest core.test_library -v`. Workflow GitHub Actions inclus. Le ZIP contient le frontend compilé et les sources. Si le dépôt n'est pas encore synchronisé, `source-history.bundle` contient l'historique Git local et le tag bêta; récupérer le dépôt avec `git clone source-history.bundle decky-mod-manager` après extraction.
 
 Validation : compilation et tests synthétiques réussis (détection Steam, chemins, import/retour de sauvegarde, rétablissement Windows 10, contrôle des fichiers, refus .NET et actions non reconnues, cache et restauration). Pas d'essai sur un Steam Deck physique, pas de validation des archives tierces réelles pour les deux options nouvelles. En cas de problème, ouvrir le journal du module.

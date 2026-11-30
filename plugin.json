@@ -9,6 +9,6 @@
       "steam-deck",
       "gtaiv"
     ],
-    "description": "Gestionnaire multi-jeux, premier module GTA IV. Installation réversible et vérifiée, sans Nexus ni .NET."
+    "description": "Gestionnaire de mods local, bibliothèque Steam et non-Steam, premier module GTA IV."
   }
 }

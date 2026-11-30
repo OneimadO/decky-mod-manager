@@ -105,10 +105,10 @@ function GTAIV({ gameId, onBack }) {
     return SP_REACT.createElement("div", null,
         SP_REACT.createElement(DFL.PanelSection, null,
             SP_REACT.createElement(DFL.PanelSectionRow, null,
-                SP_REACT.createElement(DFL.ButtonItem, { onClick: onBack }, "\u2190 Tous les jeux")),
+                SP_REACT.createElement(DFL.ButtonItem, { onClick: onBack }, "\u2190 Biblioth\u00E8que de jeux")),
             SP_REACT.createElement(DFL.PanelSectionRow, null,
                 SP_REACT.createElement("div", { style: { background: colors.surface, borderRadius: 8, padding: 12 } },
-                    SP_REACT.createElement("div", { style: { fontSize: 10, letterSpacing: 1.5, color: colors.green, fontWeight: 700 } }, "STEAM DECK LCD \u00B7 SOLO \u00B7 0.2.0 B\u00CATA"),
+                    SP_REACT.createElement("div", { style: { fontSize: 10, letterSpacing: 1.5, color: colors.green, fontWeight: 700 } }, "STEAM DECK LCD \u00B7 SOLO \u00B7 0.3.0 B\u00CATA"),
                     SP_REACT.createElement("div", { style: { fontSize: 19, fontWeight: 700, margin: "6px 0" } }, "Liberty City RP"),
                     note(ready ? ("GTA IV " + s?.version + " · " + Object.keys(s?.stages || {}).length + " modules suivis") : (s?.error || "Recherche de GTA IV…"), ready ? colors.green : colors.yellow),
                     s?.free !== undefined && note("Espace libre interne : " + (s.free / 1073741824).toFixed(1) + " Gio"),
@@ -172,48 +172,154 @@ function GTAIV({ gameId, onBack }) {
 }
 
 const getGames = callable("get_games");
+const enable = callable("enable_game");
+const addManual = callable("add_manual");
+const associate = callable("associate_path");
+const forget = callable("forget_manual");
+const filters = [{ key: "supported", label: "Compatibles" }, { key: "all", label: "Tous" }, { key: "steam", label: "Steam" }, { key: "nonsteam", label: "Non-Steam" }, { key: "enabled", label: "Activés" }];
 function Content() {
     const [games, setGames] = SP_REACT.useState([]);
     const [selected, setSelected] = SP_REACT.useState("");
+    const [catalog, setCatalog] = SP_REACT.useState("");
     const [err, setErr] = SP_REACT.useState("");
-    const [statuses, setStatuses] = SP_REACT.useState({});
-    SP_REACT.useEffect(() => {
-        let active = true;
-        const load = async () => {
-            try {
-                const list = await getGames();
-                if (!active)
-                    return;
-                setGames(list);
-                for (const g of list) {
-                    const st = await getStatus(g.id);
-                    if (active)
-                        setStatuses(prev => ({ ...prev, [g.id]: st }));
-                }
+    const [warnings, setWarnings] = SP_REACT.useState([]);
+    const [busy, setBusy] = SP_REACT.useState(true);
+    const [filter, setFilter] = SP_REACT.useState("all");
+    const [query, setQuery] = SP_REACT.useState("");
+    const [page, setPage] = SP_REACT.useState(0);
+    const [editing, setEditing] = SP_REACT.useState("");
+    const [name, setName] = SP_REACT.useState("");
+    const [path, setPath] = SP_REACT.useState("");
+    const alive = SP_REACT.useRef(true);
+    const note = (v, color = colors.muted) => SP_REACT.createElement("div", { style: { fontSize: 12, color, lineHeight: "1.5", overflowWrap: "anywhere", whiteSpace: "pre-wrap", padding: "4px 0" } }, v);
+    const load = async () => {
+        setBusy(true);
+        setErr("");
+        try {
+            const r = await getGames();
+            if (alive.current) {
+                setGames(r.games || []);
+                setWarnings(r.warnings || []);
+                setErr(r.error || "");
             }
-            catch (e) {
-                if (active)
-                    setErr(String(e));
+        }
+        catch (e) {
+            if (alive.current)
+                setErr(String(e));
+        }
+        finally {
+            if (alive.current)
+                setBusy(false);
+        }
+    };
+    SP_REACT.useEffect(() => { alive.current = true; void load(); return () => { alive.current = false; }; }, []);
+    const mutate = async (fn, after) => {
+        setBusy(true);
+        setErr("");
+        try {
+            const r = await fn();
+            if (!r.ok) {
+                setErr(r.message);
+                return;
             }
-        };
-        void load();
-        return () => { active = false; };
-    }, [selected]);
-    if (selected === "gtaiv")
-        return SP_REACT.createElement(GTAIV, { gameId: selected, onBack: () => setSelected("") });
+            toaster.toast({ title, body: r.message });
+            after?.();
+            await load();
+        }
+        catch (e) {
+            setErr(String(e));
+        }
+        finally {
+            setBusy(false);
+        }
+    };
+    const g = games.find(x => x.id === selected);
+    const active = games.find(x => x.id === catalog);
+    if (active?.adapter === "gtaiv" && active.enabled)
+        return SP_REACT.createElement(GTAIV, { gameId: active.id, onBack: () => { setCatalog(""); void load(); } });
+    const status = (x) => x.enabled ? "✓ Gestion activée" : x.can_enable ? "✓ Pris en charge" : x.supported ? "⚠ À configurer" : "Non pris en charge";
+    const pathForm = (id) => SP_REACT.createElement(SP_REACT.Fragment, null,
+        id === "new" && SP_REACT.createElement(DFL.PanelSectionRow, null,
+            SP_REACT.createElement(DFL.TextField, { label: "Nom du jeu", value: name, onChange: e => setName(e.target.value) })),
+        SP_REACT.createElement(DFL.PanelSectionRow, null,
+            SP_REACT.createElement(DFL.TextField, { label: "Dossier d\u2019installation", placeholder: "/home/deck/Games/Mon jeu", value: path, onChange: e => setPath(e.target.value) })),
+        SP_REACT.createElement(DFL.PanelSectionRow, null,
+            SP_REACT.createElement(DFL.ButtonItem, { disabled: busy || !path.trim() || (id === "new" && !name.trim()), onClick: () => void mutate(() => id === "new" ? addManual(name, path) : associate(id, path), () => { setEditing(""); setPath(""); setName(""); }) }, "Enregistrer le dossier")),
+        SP_REACT.createElement(DFL.PanelSectionRow, null,
+            SP_REACT.createElement(DFL.ButtonItem, { disabled: busy, onClick: () => setEditing("") }, "Annuler")));
+    if (g)
+        return SP_REACT.createElement("div", null,
+            SP_REACT.createElement(DFL.PanelSection, { title: "FICHE DU JEU" },
+                SP_REACT.createElement(DFL.PanelSectionRow, null,
+                    SP_REACT.createElement(DFL.ButtonItem, { onClick: () => { setSelected(""); setEditing(""); } }, "\u2190 Biblioth\u00E8que")),
+                SP_REACT.createElement(DFL.PanelSectionRow, null,
+                    SP_REACT.createElement("div", { style: { background: colors.surface, borderRadius: 8, padding: 12 } },
+                        SP_REACT.createElement("strong", null, g.name),
+                        note(g.provider),
+                        note(status(g), g.can_enable ? colors.green : g.supported ? colors.yellow : colors.muted),
+                        note("Installation : " + (g.path || "Non résolue")),
+                        g.path_kind && note("Source du chemin : " + g.path_kind),
+                        g.executable && note("Exécutable : " + g.executable),
+                        g.hint && note(g.hint, colors.yellow),
+                        !g.supported && note("Aucun catalogue compatible pour cette édition. Aucun mod ne sera installé automatiquement."))),
+                err && SP_REACT.createElement(DFL.PanelSectionRow, null, note(err, colors.red)),
+                g.can_enable && !g.enabled && SP_REACT.createElement(DFL.PanelSectionRow, null,
+                    SP_REACT.createElement(DFL.ButtonItem, { disabled: busy, layout: "below", description: "Ajoute le jeu \u00E0 Mes jeux activ\u00E9s. Ne modifie aucun fichier de jeu.", onClick: () => void mutate(() => enable(g.id, true)) }, "Activer la gestion des mods")),
+                g.enabled && SP_REACT.createElement(SP_REACT.Fragment, null,
+                    SP_REACT.createElement(DFL.PanelSectionRow, null,
+                        SP_REACT.createElement(DFL.ButtonItem, { disabled: busy, description: "Choisir, installer, d\u00E9sactiver et v\u00E9rifier les mods.", layout: "below", onClick: () => setCatalog(g.id) }, "Ouvrir le catalogue de mods \u2192")),
+                    SP_REACT.createElement(DFL.PanelSectionRow, null,
+                        SP_REACT.createElement(DFL.ButtonItem, { disabled: busy, layout: "below", description: "Masque la gestion ; les mods install\u00E9s sont conserv\u00E9s.", onClick: () => DFL.showModal(SP_REACT.createElement(DFL.ConfirmModal, { strTitle: "D\u00E9sactiver la gestion ?", strDescription: "Ne d\u00E9sinstalle ni le jeu ni ses mods. Pour retirer des mods, utilise d\u2019abord le catalogue.", onOK: () => void mutate(() => enable(g.id, false)) })) }, "D\u00E9sactiver la gestion"))),
+                !g.steam && editing !== g.id && SP_REACT.createElement(DFL.PanelSectionRow, null,
+                    SP_REACT.createElement(DFL.ButtonItem, { disabled: busy, onClick: () => { setEditing(g.id); setPath(g.path || ""); } }, g.path ? "Modifier / confirmer le dossier" : "Associer le dossier du jeu")),
+                editing === g.id && pathForm(g.id),
+                g.manual && SP_REACT.createElement(DFL.PanelSectionRow, null,
+                    SP_REACT.createElement(DFL.ButtonItem, { disabled: busy, description: "Retire uniquement la fiche, sans supprimer de fichiers.", onClick: () => DFL.showModal(SP_REACT.createElement(DFL.ConfirmModal, { strTitle: "Retirer cette fiche ?", strDescription: "Le jeu et son dossier restent intacts.", onOK: () => void mutate(() => forget(g.id), () => setSelected("")) })) }, "Retirer de la biblioth\u00E8que"))));
+    const visible = games.filter(x => (filter === "all" || filter === "steam" && x.steam || filter === "nonsteam" && !x.steam || filter === "supported" && x.supported || filter === "enabled" && x.enabled) && (!query || x.name.toLowerCase().includes(query.toLowerCase())));
+    const limit = 16;
+    const p = Math.min(page, Math.max(0, Math.ceil(visible.length / limit) - 1));
+    const cycleFilter = () => { const i = filters.findIndex(x => x.key === filter); setFilter(filters[(i + 1) % filters.length].key); setPage(0); };
     return SP_REACT.createElement("div", null,
-        SP_REACT.createElement(DFL.PanelSection, { title: "MES JEUX" },
+        SP_REACT.createElement(DFL.PanelSection, { title: "BIBLIOTH\u00C8QUE LOCALE" },
             SP_REACT.createElement(DFL.PanelSectionRow, null,
                 SP_REACT.createElement("div", { style: { background: colors.surface, borderRadius: 8, padding: 12 } },
                     SP_REACT.createElement("strong", null, "Decky Mod Manager"),
-                    SP_REACT.createElement("div", { style: { fontSize: 12, color: colors.muted, marginTop: 8 } }, "v0.2.0 b\u00EAta \u00B7 Un seul plugin, plusieurs jeux. S\u00E9lectionne un jeu pour g\u00E9rer ses mods."))),
-            err && SP_REACT.createElement(DFL.PanelSectionRow, null, err),
-            games.map(g => SP_REACT.createElement(DFL.PanelSectionRow, { key: g.id },
-                SP_REACT.createElement(DFL.ButtonItem, { layout: "below", description: g.provider + " · " + (statuses[g.id]?.ready ? Object.keys(statuses[g.id].stages).length + " modules suivis" : statuses[g.id] ? "Jeu ou préfixe à préparer" : "Détection…"), onClick: () => setSelected(g.id) },
-                    g.name,
-                    " \u2192"))),
+                    note("v0.3.0 bêta · " + games.length + " installations détectées"),
+                    note(games.filter(x => x.steam).length + " Steam · " + games.filter(x => !x.steam).length + " non-Steam"),
+                    note(games.filter(x => x.supported).length + " prises en charge · " + games.filter(x => x.enabled).length + " activées", colors.green))),
+            err && SP_REACT.createElement(DFL.PanelSectionRow, null, note(err, colors.red)),
             SP_REACT.createElement(DFL.PanelSectionRow, null,
-                SP_REACT.createElement("div", { style: { fontSize: 12, color: colors.muted } }, "Autres jeux : futurs modules Steam / non-Steam. Aucun mod non pris en charge n'est modifi\u00E9."))));
+                SP_REACT.createElement(DFL.ButtonItem, { disabled: busy, onClick: () => void load() }, busy ? "Détection…" : "Actualiser la bibliothèque")),
+            SP_REACT.createElement(DFL.PanelSectionRow, null,
+                SP_REACT.createElement(DFL.TextField, { label: "Rechercher un jeu", value: query, onChange: e => { setQuery(e.target.value); setPage(0); }, bShowClearAction: true })),
+            SP_REACT.createElement(DFL.PanelSectionRow, null,
+                SP_REACT.createElement(DFL.ButtonItem, { onClick: cycleFilter },
+                    "Filtre : ",
+                    filters.find(x => x.key === filter)?.label,
+                    " \u21BB")),
+            !visible.length && !busy && SP_REACT.createElement(DFL.PanelSectionRow, null, note("Aucune installation correspondant à ce filtre.")),
+            visible.slice(p * limit, (p + 1) * limit).map(x => SP_REACT.createElement(DFL.PanelSectionRow, { key: x.id },
+                SP_REACT.createElement(DFL.ButtonItem, { layout: "below", description: SP_REACT.createElement("div", null,
+                        SP_REACT.createElement("span", { style: { color: x.can_enable ? colors.green : x.supported ? colors.yellow : colors.muted } }, status(x)),
+                        SP_REACT.createElement("div", null,
+                            x.provider,
+                            " \u00B7 ",
+                            x.path ? "Dossier détecté" : "Dossier à associer")), onClick: () => { setSelected(x.id); setErr(""); setEditing(""); } },
+                    x.name,
+                    " \u2192"))),
+            visible.length > limit && SP_REACT.createElement(DFL.PanelSectionRow, null,
+                SP_REACT.createElement(DFL.ButtonItem, { onClick: () => setPage((p + 1) % Math.ceil(visible.length / limit)) },
+                    "Page ",
+                    p + 1,
+                    "/",
+                    Math.ceil(visible.length / limit),
+                    " \u00B7 suivante")),
+            warnings.map((w, i) => SP_REACT.createElement(DFL.PanelSectionRow, { key: i }, note(w, colors.yellow)))),
+        SP_REACT.createElement(DFL.PanelSection, { title: "AJOUTER UN JEU NON-STEAM" },
+            SP_REACT.createElement(DFL.PanelSectionRow, null, note("Steam, raccourcis non-Steam, Heroic / Legendary et Lutris détectés en lecture seule. Si ton jeu reste introuvable, indique son dossier ici.")),
+            editing === "new" ? pathForm("new") : SP_REACT.createElement(DFL.PanelSectionRow, null,
+                SP_REACT.createElement(DFL.ButtonItem, { disabled: busy, onClick: () => { setEditing("new"); setPath(""); setName(""); } }, "Ajouter manuellement")),
+            SP_REACT.createElement(DFL.PanelSectionRow, null, note("Les jeux non pris en charge sont affichés, pas modifiés. Notre catalogue de mods local ne s’abonne pas au Steam Workshop."))));
 }
 var index = definePlugin(() => ({ name: title, title: SP_REACT.createElement("div", { className: DFL.staticClasses.Title }, "Decky Mod Manager"), content: SP_REACT.createElement(Content, null), icon: SP_REACT.createElement("span", { style: { fontWeight: 900, fontSize: 14 } }, "MOD"), onDismount() { } }));
 

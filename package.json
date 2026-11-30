@@ -1,7 +1,7 @@
 {
   "name": "decky-mod-manager",
-  "version": "0.2.0",
-  "description": "GTA IV mod manager for Steam Deck",
+  "version": "0.3.0",
+  "description": "SteamOS multi-game mod manager with local installation discovery",
   "type": "module",
   "license": "MIT",
   "scripts": {

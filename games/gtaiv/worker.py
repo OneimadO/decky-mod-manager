@@ -48,6 +48,7 @@ def locations():
     return list(dict.fromkeys(games)),list(dict.fromkeys(prefixes))
 
 def state(require_game=True):
+    selected=os.environ.get("DECKY_MOD_GAME_PATH")
     if e.STATE.exists():
         s=json.loads(e.STATE.read_text())
         e.require(isinstance(s.get("stages"),dict),"Journal invalide.")
@@ -55,10 +56,12 @@ def state(require_game=True):
             games,prefixes=locations()
             e.require(Path(s["game"]) in games and Path(s["prefix"]) in prefixes,
                       "Installation déplacée ou préfixe introuvable. Aucun fichier modifié.")
+        e.require(not selected or str(s["game"])==selected,"Le journal ne correspond pas au dossier sélectionné.")
         return s
     games,prefixes=locations()
     e.require(len(games)==1,"GTA IV Steam introuvable ou plusieurs installations. Installe/lance le jeu depuis Steam.")
     e.require(len(prefixes)==1,"Lance GTA IV une première fois, connecte Rockstar, puis quitte.")
+    e.require(not selected or str(games[0])==selected,"Le dossier du jeu a changé depuis la sélection.")
     return {"game":str(games[0]),"prefix":str(prefixes[0]),"stages":{},"dependencies":{},"saves":[]}
 
 def profiles(prefix):

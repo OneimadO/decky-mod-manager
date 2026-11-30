@@ -61,9 +61,9 @@ export function GTAIV({gameId,onBack}:{gameId:string;onBack:()=>void}){
   };
   return <div>
     <PanelSection>
-      <PanelSectionRow><ButtonItem onClick={onBack}>← Tous les jeux</ButtonItem></PanelSectionRow>
+      <PanelSectionRow><ButtonItem onClick={onBack}>← Bibliothèque de jeux</ButtonItem></PanelSectionRow>
       <PanelSectionRow><div style={{background:colors.surface,borderRadius:8,padding:12}}>
-        <div style={{fontSize:10,letterSpacing:1.5,color:colors.green,fontWeight:700}}>STEAM DECK LCD · SOLO · 0.2.0 BÊTA</div>
+        <div style={{fontSize:10,letterSpacing:1.5,color:colors.green,fontWeight:700}}>STEAM DECK LCD · SOLO · 0.3.0 BÊTA</div>
         <div style={{fontSize:19,fontWeight:700,margin:"6px 0"}}>Liberty City RP</div>
         {note(ready?("GTA IV "+s?.version+" · "+Object.keys(s?.stages||{}).length+" modules suivis"):(s?.error||"Recherche de GTA IV…"),ready?colors.green:colors.yellow)}
         {s?.free!==undefined&&note("Espace libre interne : "+(s.free/1073741824).toFixed(1)+" Gio")}
