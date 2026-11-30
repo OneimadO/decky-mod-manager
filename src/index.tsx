@@ -81,7 +81,7 @@ function Content(){
     <PanelSection title="BIBLIOTHÈQUE LOCALE">
       <PanelSectionRow><div style={{background:colors.surface,borderRadius:8,padding:12}}>
         <strong>Decky Mod Manager</strong>
-        {note("v0.3.0 bêta · "+games.length+" installations détectées")}
+        {note("v0.3.1 bêta · "+games.length+" installations détectées")}
         {note(games.filter(x=>x.steam).length+" Steam · "+games.filter(x=>!x.steam).length+" non-Steam")}
         {note(games.filter(x=>x.supported).length+" prises en charge · "+games.filter(x=>x.enabled).length+" activées",colors.green)}
       </div></PanelSectionRow>

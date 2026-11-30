@@ -29,6 +29,6 @@ GAMES = {"gtaiv": Game(
     ".local/share/gtaiv-deck-rp", "games/gtaiv/worker.py",
     ("fusionfix","unlocked","textures","cars","population","native","trainer","dayl","pedactions"),
     ("hook","overhaul","activities","survival"),
-    ("base","prepare_proton","repair_windows","measure","clean","cache","clean_proton",
+    ("base","prepare_proton","repair_windows","safe_launch","measure","clean","cache","clean_proton",
      "save","save_remove","trainer","install_protontricks","verify"),
     ("pop:0","pop:15","pop:25","pop:40"))}

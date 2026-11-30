@@ -1,5 +1,5 @@
 """Worker non-root, shared journal with the earlier desktop installer."""
-import json, os, sys, re, shutil, fcntl, subprocess, tempfile, hashlib, time, stat
+import json, os, sys, re, shutil, fcntl, subprocess, tempfile, hashlib, time, stat, shlex
 from pathlib import Path
 import engine as e
 from core.integrity import assess, verify
@@ -304,16 +304,17 @@ def clean_prefix(s):
 def clean(s):
     game=Path(s["game"])
     for k in list(s["stages"])[::-1]:disable(s,k)
-    # Full deletion is explicitly confirmed by the user. Only roots registered as
-    # created by this pack qualify. If the game has changed version, be conservative.
-    pristine_version=e.version(game/"GTAIV.exe")== (1,2,0,59)
+    # A directory created by our pack can later contain somebody else's mods.
+    # Remove empty roots only; never recursively delete unknown files.
     for rel in s.get("owned_roots",[]):
         if rel.casefold() in ROOTS and (game/rel).is_dir():
             p=e.target(game,rel)
-            if pristine_version:purge_one(p,game,p.name)
-            else:
-                try:p.rmdir()
-                except OSError:print("Version différente : résidus conservés :",p)
+            for root,dirs,files in os.walk(p,topdown=False,followlinks=False):
+                d=Path(root)
+                if not d.is_symlink():
+                    try:d.rmdir()
+                    except OSError:pass
+            if p.exists():print("Dossier non vide, fichiers non suivis conservés :",p)
     s["owned_roots"]=[];e.persist(s)
     purge_one(game/".deck-rp-recovery",game,".deck-rp-recovery")
     cache(s,True)
@@ -325,22 +326,88 @@ def clean(s):
     print("Nettoyage terminé. GTAIV.exe, jeu de base, préfixe actif, sauvegardes protégés.")
     print("Si des mods externes existaient, ils ne sont pas effacés ; vérifier intégrité Steam au besoin.")
 
-def repair_windows():
+# Wine can remember older OS versions per executable even after changing the default.
+ROCKSTAR_EXES={"gtaiv.exe","playgtaiv.exe","launchgtaiv.exe","launcher.exe","rockstargameslauncher.exe","rockstarservice.exe","socialclubhelper.exe","launcherpatcher.exe","socialclub.exe"}
+OLD_WINDOWS={"winxp","winxp64","win2000","win2003","win2008","win2008r2","vista","winvista","win7","win8","win81","win95","win98","winme","nt40","win31"}
+
+def registry_overrides(prefix):
+    found=[]
+    for reg,hive in (("user.reg","HKCU"),("system.reg","HKLM")):
+        f=Path(prefix)/"pfx"/reg
+        if not f.is_file():continue
+        e.require(not f.is_symlink(),"Registre Wine redirigé : arrêt.")
+        section=""
+        for line in f.read_text(errors="replace").splitlines():
+            header=re.match(r'^\[([^\]]+)\]',line)
+            if header:
+                section=header.group(1).replace("\\\\","\\");continue
+            value=re.match(r'^"Version"\s*=\s*"([^"]+)"\s*$',line,re.I)
+            if not value:continue
+            parts=section.split("\\")
+            if len(parts)==4 and [x.casefold() for x in parts[:3]]==["software","wine","appdefaults"] and parts[3].casefold() in ROCKSTAR_EXES and value.group(1).casefold() in OLD_WINDOWS:
+                found.append((hive+"\\"+section,value.group(1)))
+    return list(dict.fromkeys(found))
+
+def repair_windows(s=None):
     e.guard()
+    s=state() if s is None else s
+    prefix=Path(s["prefix"])
+    e.require(prefix.name=="12210" and prefix.resolve()==prefix and (prefix/"pfx/system.reg").is_file(),"Préfixe GTA IV non reconnu.")
+    e.require(locations()[1]==[prefix],"Plusieurs préfixes Proton détectés : réparation arrêtée pour protéger les données.")
+    cmd=proton()
+    s.pop("windows_repair",None);e.persist(s)
+    overrides=registry_overrides(prefix)
+    backup=DATA/"saves"/("registre-avant-win10-"+e.stamp());backup.mkdir(parents=True)
+    for n in ("user.reg","system.reg","userdef.reg"):
+        src=prefix/"pfx"/n
+        if src.is_file() and not src.is_symlink():
+            dst=backup/n;shutil.copy2(src,dst);e.require(e.sha(src)==e.sha(dst),"Copie registre non vérifiée.")
     print("Réparation Proton : rétablissement de Windows 10.",flush=True)
-    subprocess.run(proton()+["-c","winecfg -v win10",e.APP],check=True,timeout=180)
-    print("Commande terminée. Relance GTA IV pour vérifier Rockstar Launcher.",flush=True)
+    # A static command passed to Protontricks, never interpolated from frontend input.
+    subprocess.run(cmd+["-c","wine winecfg -v win10",e.APP],check=True,timeout=180)
+    for key,old in overrides:
+        print("Correction de l’exception Windows :",key,old,"→ win10",flush=True)
+        # key is parsed from a small executable allowlist, plus shell escaping.
+        quoted=shlex.quote(key)
+        subprocess.run(cmd+["-c",f"wine reg add {quoted} /v Version /t REG_SZ /d win10 /f",e.APP],check=True,timeout=120)
+        q=subprocess.run(cmd+["-c",f"wine reg query {quoted} /v Version",e.APP],check=True,timeout=120,stdout=subprocess.PIPE,stderr=subprocess.PIPE,text=True)
+        e.require(re.search(r"\bREG_SZ\s+win10\b",q.stdout,re.I),"Exception Wine non confirmée : "+key)
+    # Verify the runtime's actual reported Windows version, not only command exit status.
+    check=subprocess.run(cmd+["-c","wine cmd.exe /c ver",e.APP],check=True,timeout=120,stdout=subprocess.PIPE,stderr=subprocess.PIPE,text=True)
+    version=re.search(r"\b10\.0\.\d+(?:\.\d+)?\b",check.stdout)
+    e.require(version,"La commande a terminé, mais Windows 10/11 n’a pas pu être confirmé. Ouvre le journal avant de relancer.")
+    s["windows_repair"]={"version":version.group(0),"overrides":len(overrides),"time":int(time.time())}
+    e.persist(s)
+    print("Version Windows annoncée par Wine :",version.group(0),"—",len(overrides),"exceptions corrigées. Relance GTA IV : le test Rockstar reste nécessaire.",flush=True)
+
+def safe_launch(s):
+    e.guard()
+    # Archive only owned modules. No cache purge, save deletion, DLL guesses or prefix reset.
+    remaining=list(s["stages"])[::-1]
+    while remaining:
+        failures={}
+        for key in remaining:
+            try:disable(s,key)
+            except e.Stop as ex:failures[key]=str(ex)
+        if len(failures)==len(remaining):
+            raise e.Stop("Modules restants non retirés : "+"; ".join(f"{k}: {v}" for k,v in failures.items()))
+        remaining=list(failures)
+    repair_windows(s)
+    game=Path(s["game"])
+    residual=[p.name for p in game.iterdir() if p.name.casefold() in ("dinput8.dll","scripthook.dll","scripthookdotnet.asi","scripthookdotnet.dll","dxgi.dll","d3d9.dll","xlive.dll") or p.suffix.casefold()==".asi"]
+    if residual:print("Modules externes non suivis (conservés) :",", ".join(sorted(residual)),". Vérifie les fichiers Steam et les options de lancement avant le test.")
+    print("Mods suivis archivés. Sauvegardes et préfixe conservés. Lance GTA IV sans les mods suivis puis réinstalle-les un à un.")
 
 def prepare_proton(s):
     proton()
     try:
         if "d3dx9_43" not in s.get("dependencies",{}):e.dependencies(s,"d3dx9_43")
     except BaseException as original:
-        try:repair_windows()
+        try:repair_windows(s)
         except Exception as fix:
             raise e.Stop(f"Installation interrompue : {original}. Réparation Windows 10 également en échec : {fix}.") from original
         raise
-    else:repair_windows()
+    else:repair_windows(s)
     print("FusionFix : option Steam requise si nécessaire : "+e.LAUNCH)
 
 def measure(s):
@@ -363,7 +430,7 @@ def run_action(a,s):
     if a=="verify" or a.startswith("verify:"):return verify_stage(s,a.partition(":")[2] or None)
     e.guard()
     if a.startswith("confirm:"):return verify_stage(s,a.partition(":")[2],True)
-    cleanup=a in ("measure","clean","cache","clean_proton","save_remove","repair_windows") or a.startswith("off:")
+    cleanup=a in ("measure","clean","cache","clean_proton","save_remove","repair_windows","safe_launch") or a.startswith("off:")
     if not cleanup and a!="install_protontricks":
         e.require(e.version(Path(s["game"])/"GTAIV.exe")== (1,2,0,59),"Version non validée pour ce pack (cible 1.2.0.59).")
         e.require(not any(x["status"]=="en cours" for x in s["stages"].values()),"Installation interrompue : retire les modules incomplets d'abord.")
@@ -380,7 +447,8 @@ def run_action(a,s):
         else: print("Sélectionne ton profil dans le menu Sauvegarde pour importer la partie libre.")
         e.require(not errors,"Pack partiel. "+ "; ".join(errors))
     elif a=="prepare_proton":prepare_proton(s)
-    elif a=="repair_windows":repair_windows()
+    elif a=="repair_windows":repair_windows(s)
+    elif a=="safe_launch":safe_launch(s)
     elif a=="measure":return measure(s)
     elif a=="clean":clean(s)
     elif a=="cache":cache(s,True)
@@ -415,6 +483,7 @@ def status():
         with LOG.open("rb") as f:
             f.seek(max(0,LOG.stat().st_size-6000));tail=f.read().decode(errors="replace")
     result={"busy":busy or job.get("running",False),"job":job,"log":tail[-3600:],"ready":False,"stages":{},"profiles":[],"save":False}
+    result["protontricks"]=bool(shutil.which("protontricks")) or bool(shutil.which("flatpak") and subprocess.run(["flatpak","info","com.github.Matoking.protontricks"],stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL).returncode==0)
     try:
         s=state()
         v=e.version(Path(s["game"])/"GTAIV.exe")
@@ -423,9 +492,8 @@ def status():
                       profiles=[{"id":profile_key(p),"label":p.name} for p in profiles(Path(s["prefix"]))],
                       save=any(Path(p).is_file() for p in s.get("saves",[])),
                       dependencies=s.get("dependencies",{}),
-                      snapshot=bool(s.get("snapshot")),
-                      free=shutil.disk_usage(DATA.parent if DATA.parent.exists() else e.HOME).free,
-                      protontricks=bool(shutil.which("protontricks")) or bool(shutil.which("flatpak") and subprocess.run(["flatpak","info","com.github.Matoking.protontricks"],stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL).returncode==0))
+                      snapshot=bool(s.get("snapshot")),windows_repair=s.get("windows_repair"),
+                      free=shutil.disk_usage(DATA.parent if DATA.parent.exists() else e.HOME).free)
     except Exception as ex:result["error"]=str(ex)
     return result
 
@@ -448,6 +516,8 @@ def main():
             print("\n---",time.strftime("%Y-%m-%d %H:%M:%S"),a,"---",flush=True)
             if a=="cache":
                 e.AUTO=True;e.guard();cache({},True);space=None
+            elif a=="install_protontricks":
+                space=run_action(a,{})
             else:
                 s=state()
                 if not e.STATE.exists():e.persist(s)

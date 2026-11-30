@@ -1,5 +1,11 @@
 # Historique
 
+## v0.3.1 bêta
+- Réparation ciblée Wine AppDefaults de GTA IV et Rockstar, copie du registre et contrôle de version 10.0 via le runtime.
+- Démarrage de test : archivage des mods suivis, sauvegardes préservées, signalement des modules externes.
+- Nettoyage limité aux fichiers suivis et dossiers vides; protection en cas de conflit de création.
+- Protontricks installable avant que le préfixe soit prêt; tests de réparation négatifs et positifs.
+
 ## v0.3.0 bêta
 - Bibliothèque locale Steam / non-Steam : manifestes, raccourcis, Heroic, Legendary, Lutris, dossiers autonomes.
 - Fiche avec chemin, source et statut; activation persistante; recherche, filtres, pagination.

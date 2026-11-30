@@ -97,7 +97,7 @@ with tempfile.TemporaryDirectory(prefix="decky-rp-test-") as td:
     w.clean(s)
     assert exe.exists() and (game/"base.dat").read_bytes()==b"original"
     assert (game/"other-user-files/data").exists()
-    assert not (game/"plugins").exists() and not (game/"update").exists()
+    assert (game/"plugins/generated.log").read_bytes()==b"log" and not (game/"update").exists()
     assert not (game/".deck-rp-recovery").exists() and not w.archives(prefix)
     assert prefix.exists() and not (prefix/"extra-dotnet").exists()
     assert (profile/"SGTA400").read_bytes()==b"NEW ORIGINAL"*1000
@@ -115,23 +115,46 @@ with tempfile.TemporaryDirectory(prefix="decky-rp-test-") as td:
     assert not w.valid_action("save:evil")
     assert w.valid_action("save:1234567890abcdef")
     assert w.status()["ready"]
-    # Repair command targets exclusively the GTA IV Proton prefix.
+    # Repair command targets only GTA IV; also detect explicit legacy Rockstar settings.
+    userreg=prefix/"pfx/user.reg"
+    userreg.write_text(r'[Software\\Wine\\AppDefaults\\Launcher.exe] 1'+'\n"Version"="winxp"\n'+r'[Software\\Wine\\AppDefaults\\Other.exe] 1'+'\n"Version"="win7"\n')
+    expected=[("HKCU\\Software\\Wine\\AppDefaults\\Launcher.exe","winxp")]
+    assert w.registry_overrides(prefix)==expected
     with mock.patch.object(w,"proton",return_value=["protontricks"]), mock.patch.object(w.subprocess,"run") as cmd:
-        w.repair_windows()
-        cmd.assert_called_once_with(["protontricks","-c","winecfg -v win10","12210"],check=True,timeout=180)
+        cmd.side_effect=[mock.Mock(),mock.Mock(),mock.Mock(stdout="Version    REG_SZ    win10"),mock.Mock(stdout="Microsoft Windows [Version 10.0.19043]")]
+        w.repair_windows(s)
+        assert cmd.call_args_list[0].args[0]==["protontricks","-c","wine winecfg -v win10","12210"]
+        assert cmd.call_args_list[-1].args[0]==["protontricks","-c","wine cmd.exe /c ver","12210"]
+        assert s["windows_repair"]["version"]=="10.0.19043" and s["windows_repair"]["overrides"]==1
+        assert all("Other.exe" not in str(call) for call in cmd.call_args_list)
+    # Deliberately refuse an unverified runtime version rather than report success.
+    userreg.write_text("")
+    with mock.patch.object(w,"proton",return_value=["protontricks"]),mock.patch.object(w.subprocess,"run",side_effect=[mock.Mock(),mock.Mock(stdout="Microsoft Windows [Version 5.1.2600]")]):
+        try:w.repair_windows(s);raise AssertionError("False Windows success")
+        except e.Stop:pass
+        assert "windows_repair" not in s
     # Dependencies are limited to d3dx9_43, with Windows repair even on failure.
     for fail in (False,True):
         error=RuntimeError("Native dependency failure")
         with mock.patch.object(w,"proton",return_value=["protontricks"]), mock.patch.object(w.e,"dependencies",side_effect=error if fail else None) as dep, mock.patch.object(w,"repair_windows") as fix:
-            try:w.prepare_proton({"dependencies":{}})
+            example={"dependencies":{}}
+            try:w.prepare_proton(example)
             except RuntimeError as ex:assert fail and ex is error
             else:assert not fail
-            dep.assert_called_once_with({"dependencies":{}},"d3dx9_43")
-            fix.assert_called_once_with()
+            dep.assert_called_once_with(example,"d3dx9_43")
+            fix.assert_called_once_with(example)
     # Independent repair still works when a stage was interrupted or version changed.
     with mock.patch.object(w,"repair_windows") as fix, mock.patch.object(w.e,"version",return_value=None):
-        w.run_action("repair_windows",{**s,"stages":{"overhaul":{"status":"en cours"}}})
-        fix.assert_called_once_with()
+        broken={**s,"stages":{"overhaul":{"status":"en cours"}}}
+        w.run_action("repair_windows",broken)
+        fix.assert_called_once_with(broken)
+    # Diagnostic launch archives tracked modules, preserving untracked files and saves.
+    e.install(s,"fusionfix",{"plugins/FusionFix.asi":source})
+    e.install(s,"textures",{"update/test.wtd":source})
+    with mock.patch.object(w,"repair_windows") as fix:
+        w.safe_launch(s);fix.assert_called_once_with(s)
+    assert not s["stages"] and (game/"plugins/generated.log").is_file()
+    assert (profile/"SGTA401").is_file() and (game/".deck-rp-recovery").is_dir()
     print("PASS: Windows repair command, success and failure recovery, independent repair.")
     print("PASS: integrity (changed, missing, legacy, confirmation), no .NET action, safe routes.")
     print("PASS: scenarios — detect, save import/retire, rollback, dependencies, cache, restore prefix, preserve personal data, symlink protections.")

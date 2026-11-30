@@ -1,4 +1,4 @@
-# Decky Mod Manager · v0.3.0 bêta
+# Decky Mod Manager · v0.3.1 bêta
 
 Gestionnaire de mods multi-jeux pour SteamOS / Decky Loader, en français, avec GTA IV Complete Edition Steam (12210, 1.2.0.59) comme premier adaptateur. Aucun Nexus, aucun abonnement, aucune distribution de jeu ni de mods tiers.
 
@@ -9,7 +9,7 @@ Gestionnaire de mods multi-jeux pour SteamOS / Decky Loader, en français, avec 
 3. Télécharger le ZIP de Decky Mod Manager, sans le décompresser, dans Téléchargements.
 4. Mode Gaming > bouton … > Decky > roue dentée > Général > Mode développeur. Dans Développeur > Install Plugin from ZIP File, sélectionner le ZIP. Redémarrer Steam/Deck si le plugin n'apparaît pas.
 5. Ouvrir Decky Mod Manager > Grand Theft Auto IV > Activer la gestion des mods > Ouvrir le catalogue de mods. Le plugin relit ~/.local/share/gtaiv-deck-rp/etat.json et la bibliothèque Steam, y compris sur carte SD. Si aucun préfixe, installer et lancer GTA IV une fois, connecter Rockstar, puis quitter.
-6. Installer Protontricks si nécessaire. Si erreur XP/Vista, **Réparer Windows / Proton**. Le pack principal prépare d3dx9_43 et Windows 10, puis les modules. Ne pas relancer le jeu pendant une installation.
+6. Installer Protontricks si nécessaire. Si erreur XP/Vista, **Réparer Windows / Proton** : copie les registres Wine, corrige les anciennes exceptions Rockstar, puis interroge réellement Wine pour confirmer la version annoncée. Si le jeu ne démarre toujours pas, **Isoler les mods · démarrage test** archive seulement les modules suivis, remet Windows 10 et conserve tes parties. Les mods extérieurs restent en place. Le pack principal prépare d3dx9_43 et Windows 10, puis les modules. Ne pas relancer le jeu pendant une installation.
 7. Si nécessaire, ajouter une seule fois dans Steam > Propriétés du jeu > Général > Options de lancement :
    `WINEDLLOVERRIDES="dinput8=n,b" %command%`
 8. Après installation, relancer le jeu; les mods ne sont pas injectés à chaud. Vérifier visuellement chaque mod, quitter, et utiliser Détails / confirmer les tests en jeu.
@@ -49,7 +49,7 @@ Liens directs publics dans games/gtaiv/engine.py. Trainer : https://gtaforums.co
 - Vert : contenu conforme à sa source d'installation. Orange : empreinte manquante (journal historique), cache de vérification périmé ou configuration modifiée. Rouge : fichier absent, non conforme, installation interrompue. Un module absent du journal n'est pas déclaré actif. Les journaux plus anciens ne sont pas certifiés en prenant leurs fichiers actuels comme références; réinstaller individuellement pour obtenir des empreintes, si nécessaire.
 - Vérifié ne signifie pas que la DLL est chargée ni que le mod fonctionne réellement. Le test en jeu est une confirmation manuelle séparée; aucun FPS ou chargement n'est inventé. Steam peut nécessiter une configuration Proton/ASI.
 - SHA-256 protège contre les différences de fichiers par rapport à la source téléchargée, pas contre une source tierce elle-même malveillante. Aucun mod ou binaire n'est redistribué dans ce ZIP.
-- Les fichiers d'origine ou différents sont refusés. Un retrait enlève seulement les fichiers suivis (partagés conservés) et les archive sous .deck-rp-recovery. Le nettoyage complet efface les archives, caches du pack, shaders du seul GTA IV et dossiers de mods créés par le pack (y compris leurs résidus, voir confirmation). Les sauvegardes personnelles ne sont pas effacées. Les copies du préfixe sont retirées après sauvegarde des parties; sans snapshot valide, le préfixe actif est conservé. Le bouton Retirer la partie importée retire seulement une copie importée inchangée.
+- Les fichiers d'origine ou différents sont refusés. Un retrait enlève seulement les fichiers suivis (partagés conservés) et les archive sous .deck-rp-recovery. Le nettoyage complet efface les archives, caches du pack, shaders du seul GTA IV et dossiers de mods créés par le pack seulement s'ils sont vides. Les fichiers non suivis sont préservés. Les sauvegardes personnelles ne sont pas effacées. Les copies du préfixe sont retirées après sauvegarde des parties; sans snapshot valide, le préfixe actif est conservé. Le bouton Retirer la partie importée retire seulement une copie importée inchangée.
 
 ## Réglages LCD
 

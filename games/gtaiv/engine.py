@@ -644,15 +644,19 @@ def install(s,key, payload):
     s["stages"][key]={"files":list(planned),"dirs":list(dirs),"shared":shared,"hashes":hashes,"status":"en cours"}
     s["owned_roots"]=sorted(set(s.get("owned_roots",[])) | {d for d in dirs if len(Path(d).parts)==1})
     persist(s)
+    written=[]
     try:
         for rel,src in planned.items():
             dst=target(game,rel);dst.parent.mkdir(parents=True,exist_ok=True)
-            with src.open("rb") as a,dst.open("xb") as b:shutil.copyfileobj(a,b)
+            with src.open("rb") as a,dst.open("xb") as b:
+                written.append(rel);shutil.copyfileobj(a,b)
         s["stages"][key]["status"]="installé, test requis"
         result=verify(game,s["stages"][key],target)
         require(result["integrity"]=="verified","Contrôle après copie en échec.")
         persist(s)
     except BaseException:
+        # Only archive files we actually created, not a competing file that caused exclusive open to fail.
+        s["stages"][key]["files"]=written;persist(s)
         rollback(s,key);raise
     print("Installation terminée. Lance GTA IV, teste, puis ferme-le.")
 
